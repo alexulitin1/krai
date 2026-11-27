@@ -86,7 +86,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
   const smoke = new THREE.Mesh(new THREE.IcosahedronGeometry(0.17, 1), matSmoke); smoke.position.y = 0.3; body.add(smoke);   // тёмная дымка внутри: объём
   const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.07, 1), matCore); core.position.y = 0.3; body.add(core);
   const wispGeo = new THREE.IcosahedronGeometry(0.045, 0);
-  const wisps = Array.from({ length: 6 }, (_, i) => { const m = new THREE.Mesh(wispGeo, matWisp); body.add(m); return { m, ph: i * 1.7, sp: 0.6 + i * 0.13, a: i * 1.047 }; });
+  const wisps = Array.from({ length: 6 }, (_, i) => { const m = new THREE.Mesh(wispGeo, matWisp); g.add(m);   /* 27.11: в группе духа, не в теле - видны и вокруг оленя, когда тело спрятано */ return { m, ph: i * 1.7, sp: 0.6 + i * 0.13, a: i * 1.047 }; });
   const purseMat = new THREE.MeshBasicMaterial({ color: hdr(2.3, 1.7, 0.5) }), purseRed = new THREE.MeshBasicMaterial({ color: hdr(2.6, 0.45, 0.25) });
   const purseGeo = new THREE.OctahedronGeometry(0.032, 0);
   const lights = Array.from({ length: 10 }, () => { const m = new THREE.Mesh(purseGeo, purseMat); g.add(m); return m; });
@@ -808,13 +808,16 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
     shell.scale.set(1, 1 + 0.08 * Math.sin(time * 3.1), 1 + (sp.running ? 0.25 : sv > 0.05 ? 0.1 : 0));
     }
     core.scale.setScalar((0.9 + 0.2 * Math.sin(time * 5.3)) * out * (chiefOn ? CH.heartS : 1));   // 27.11 вождь: ядро - сердце на груди, меньше
+    // 27.11 Лёша: у вождя ни клочьев, ни огоньков кошелька - они только вокруг оленя (в олене тело духа спрятано, sacred.js)
+    const inDeer = !body.visible, dotsOn = !(CHIEF_ON && chief.v) || inDeer;
     for (const w of wisps) {   // клочья: отрываются, отлетают и втягиваются обратно
+      w.m.visible = dotsOn; if (!dotsOn) continue;
       const ph = (time * w.sp + w.ph) % 3, k = ph < 1.6 ? Math.sin(ph / 1.6 * Math.PI) : 0, a = w.a + time * 0.7;
       w.m.position.set(Math.cos(a) * (0.12 + 0.3 * k), 0.3 + Math.sin(time * 1.3 + w.ph) * 0.12 + k * 0.15 - (sv > 0.05 ? k * 0.1 : 0), Math.sin(a) * (0.12 + 0.3 * k) - (sv > 0.05 ? k * 0.25 : 0));
-      w.m.scale.setScalar((0.6 + 0.6 * (1 - k)) * out * (chiefOn ? CH.wispS : 1));   // 27.11 вождь: клочья мельче - не заслоняют фигуру
+      w.m.scale.setScalar((0.6 + 0.6 * (1 - k)) * out * (chiefOn && !inDeer ? CH.wispS : 1));   // 27.11 вождь: клочья мельче - не заслоняют фигуру
     }
     const nL = Math.min(10, Math.ceil(F.n / 4));
-    lights.forEach((m, i) => { const on = i < nL && !sp.out; m.visible = on; if (!on) return; const a = time * 1.1 + i / Math.max(1, nL) * TAU; m.position.set(Math.cos(a) * 0.36, 0.18 + Math.sin(time * 2 + i) * 0.03, Math.sin(a) * 0.36); m.material = F.n <= 3 ? purseRed : purseMat; });
+    lights.forEach((m, i) => { const on = i < nL && !sp.out && dotsOn; m.visible = on; if (!on) return; const a = time * 1.1 + i / Math.max(1, nL) * TAU; m.position.set(Math.cos(a) * 0.36, 0.18 + Math.sin(time * 2 + i) * 0.03, Math.sin(a) * 0.36); m.material = F.n <= 3 ? purseRed : purseMat; });
     matShell.opacity = 0.42 * out; matCore.color.setRGB((2.2 + flash * 2) * out, (2.0 - flash * 1.4) * out, (1.6 - flash * 1.2) * out);
     flash = Math.max(0, flash - dt * 3);
     glow.position.set(sp.x, y + 0.03, sp.z); glowMat.opacity = deadT < 0 ? 0.4 * (sp.out ? 0.3 : 1) : glowMat.opacity;
