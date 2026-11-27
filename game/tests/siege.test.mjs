@@ -446,5 +446,93 @@ test('27.11 ворота: жители - ночью закрытые ворот�
   const [x0, z0] = at(N, R - 1), [x1, z1] = at(N, R + 1); assert.equal(SR.ringBlocks(S, x0, z0, x1, z1), true);
 });
 
+// 27.11 кольцо (отзыв 18:00 "стену построил, ворота закрылись, но черти как-то внутрь проникли", tools/breach-check.mjs):
+// настоящее кольцо с глухими стенами востока и запада и обходами, как в игре (siege.js routeOf)
+function ringIsland(up = LANDS) {
+  levels.fill(0); levels[regIndex('village')] = 1; up.forEach((k) => { levels[regIndex(k)] = 1; });
+  const S = SR.createState(GA, SIDE_OF, { around: LAY.ring1.around }); SR.updateLand(S, height); up.forEach((k) => SR.setLairLand(S, k, true, { old: true }));
+  const mk = (fl) => lines.map((l) => SR.laneRoute(l, height, RULES, fl));
+  const al = lines.map((l, i) => (SR.isWicket(S, SIDE_OF[i]) ? SR.aroundLine(l, GATES[S.around[SIDE_OF[i]]], RULES) : null));
+  const mkA = (fl) => al.map((l, i) => { const rt = l ? SR.laneRoute(l, height, RULES, fl) : null; if (rt) rt.side = S.around[SIDE_OF[i]]; return rt; });
+  const sea = mk(false), land = mk(true), seaA = mkA(false), landA = mkA(true);
+  const routes = (lane, fl) => (SR.goesAround(S, lane) ? (fl ? landA[lane] : seaA[lane]) : null) || (fl ? land[lane] : sea[lane]);
+  S.plots.forEach((p) => { p.state = 'built'; p.level = 1; });
+  const F = { n: 9 }, env = { routes, targets: () => (F.n ? [{ key: 'faith', kind: 'faith', x: 0, z: 0 }] : []), take: () => (F.n-- > 0 ? { kind: 'faith' } : null), canDouse: () => false };
+  return { S, routes, env };
+}
+const R5 = RULES.ringR, inside = (w) => Math.hypot(w.x, w.z) < R5;
+// чудик с дороги lane (из логова) у самых ворот, шагает
+const atGate = (S, routes, lane, back = 0.4) => { const rt = routes(lane, true), w = SR.spawn(S, lane, rt, { lair: 'x', sea: false }); w.state = 'in'; w.d = rt.ring - RULES.gateGap - back; return w; };
+test('27.11 кольцо: рассвет - колотящие у целых ворот не входят в открывшиеся ворота, чешут голову и уходят (было: входили все)', () => {
+  assert.ok(SR.RING_SOLID, 'флаг RING_SOLID включён');
+  const burn = RULES.dawnBurn; RULES.dawnBurn = false;   // рассвет без сгорания, как в игре
+  try {
+    const { S, routes, env } = ringIsland(); night(S);
+    const ws = [0, 1, 4, 3].map((lane) => atGate(S, routes, lane));
+    run(S, 2, env); assert.ok(ws.every((w) => w.state === 'bang'), 'ночью колотят');
+    SR.dawn(S); assert.equal(S.shut, false, 'днём ворота открыты для своих');
+    let maxIn = 0; for (let t = 0; t < 30; t += DT) { SR.step(S, DT, env); maxIn = Math.max(maxIn, S.walkers.filter((w) => inside(w) && w.state !== 'gone').length); }
+    assert.equal(maxIn, 0, 'никто не оказался внутри кольца'); assert.ok(ws.every((w) => !w.passed));
+    assert.ok(S.events.some((e) => e.type === 'gateHeld'), 'событие gateHeld'); assert.equal(env.targets().length, 1, 'вера у костра цела');
+    assert.ok(ws.every((w) => ['scratch', 'out', 'dive', 'gone'].includes(w.state)), 'уходят: ' + ws.map((w) => w.state));
+    assert.ok(SR.besieged(S, 0) || ws.every((w) => w.state !== 'scratch'), 'пока чешет у ворот - ворота закрыты (besieged)');
+  } finally { RULES.dawnBurn = burn; }
+});
+test('27.11 кольцо: ворота на починке ночью - закрыты и держат (колотят), сломали - починка пропала (repairLost), тогда входят', () => {
+  const { S, routes, env } = ringIsland(); night(S);
+  Object.assign(S.plots[0], { state: 'building', repair: true, t: 4, need: 8, dmg: 0 });
+  const ws = [atGate(S, routes, 0), atGate(S, routes, 1)];
+  run(S, 3, env);
+  assert.ok(ws.every((w) => w.state === 'bang' && !w.passed && !inside(w)), 'колотят чинящиеся ворота: ' + ws.map((w) => w.state));
+  assert.ok(S.plots[0].dmg > 0);
+  S.plots[0].dmg = SR.gateHP(S.plots[0]) - 0.01; run(S, 0.2, env);
+  assert.equal(S.plots[0].state, 'broken'); assert.equal(S.plots[0].repair, false); assert.ok(S.events.some((e) => e.type === 'repairLost' && e.plot === 0));
+  run(S, 3, env); assert.ok(ws.some((w) => w.passed && inside(w)), 'после пролома - внутрь');
+  // стена чинящегося участка - стена и для погони и возврата на дорогу (ringBlocks), проём сломанных - проход
+  const p = S.plots[0], at = (r, da) => [Math.cos(p.angle + da) * r, Math.sin(p.angle + da) * r];
+  Object.assign(p, { state: 'building', repair: true });
+  const [ax, az] = at(R5 + 1, 0.3), [bx, bz] = at(R5 - 1, 0.3); assert.equal(SR.ringBlocks(S, ax, az, bx, bz), true, 'сквозь стену на починке');
+  const [cx, cz] = at(R5 + 1, 0), [dx, dz] = at(R5 - 1, 0); assert.equal(SR.ringBlocks(S, cx, cz, dx, dz), true, 'сквозь чинящиеся ворота');
+  p.state = 'broken'; assert.equal(SR.ringBlocks(S, cx, cz, dx, dz), false, 'проём сломанных'); assert.equal(SR.ringBlocks(S, ax, az, bx, bz), true, 'стена у сломанных');
+});
+test('27.11 кольцо: ringBlocks днём - целые ворота внутрь закрыты, наружу открыты; глухая стена без проёма; новая стройка - дыра', () => {
+  const { S } = ringIsland(); S.shut = false;
+  const thru = (i, inward = true, da = 0) => { const a = S.plots[i].angle + da, o = [Math.cos(a) * (R5 + 1), Math.sin(a) * (R5 + 1)], n = [Math.cos(a) * (R5 - 1), Math.sin(a) * (R5 - 1)]; return inward ? SR.ringBlocks(S, ...o, ...n) : SR.ringBlocks(S, ...n, ...o); };
+  assert.equal(thru(0, true), true, 'внутрь через целые ворота днём'); assert.equal(thru(0, false), false, 'наружу днём - как было');
+  assert.equal(thru(1, true), true, 'глухая стена (проёма калитки нет)'); assert.equal(thru(1, false), true);
+  S.shut = true; assert.equal(thru(0, false), true, 'наружу ночью закрыто, как было');
+  Object.assign(S.plots[3], { state: 'building', repair: false }); assert.equal(thru(3, true), false, 'строится впервые - дыра (законно)');
+  S.plots[3].state = 'none'; assert.equal(thru(3, true, 0.3), false, 'не построено - дыра');
+});
+test('27.11 кольцо: перенос между шагами (отброс тараном, вспышка) сквозь стену откатывается; сквозь дыру - нет', () => {
+  const { S, env } = ringIsland(); night(S);
+  const rt = env.routes(0, true), w = SR.spawn(S, 0, rt, { lair: 'x', sea: false }); w.state = 'scratch'; w.t = 0; w.free = true;
+  const a = S.plots[0].angle + 0.35; w.x = Math.cos(a) * (R5 + 0.1); w.z = Math.sin(a) * (R5 + 0.1);
+  SR.step(S, DT, env); const x0 = w.x, z0 = w.z;
+  w.x = Math.cos(a + 0.05) * (R5 - 0.3); w.z = Math.sin(a + 0.05) * (R5 - 0.3);   // как ramFx: отлетел внутрь
+  SR.step(S, DT, env); assert.ok(!inside(w), 'остался снаружи'); assert.ok(near(w.x, x0) && near(w.z, z0)); assert.ok(S.events.some((e) => e.type === 'wall' && e.moved));
+  S.plots[0].state = 'none'; w.x = Math.cos(a) * (R5 - 0.3); w.z = Math.sin(a) * (R5 - 0.3);
+  SR.step(S, DT, env); assert.ok(inside(w), 'дыра непостроенного участка пропускает');
+});
+test('27.11 кольцо: глухую стену достроили ночью - чудик с прямой дороги идёт в обход к воротам, стену не колотит и не ломает', () => {
+  const { S, routes, env } = ringIsland(); night(S);
+  S.plots[1].state = 'building'; S.plots[1].repair = false; S.plots[1].t = 1; S.plots[1].need = 10;   // восток строится
+  const w = atGate(S, routes, 5, 1.5); assert.equal(SR.sideW(S, w), 1, 'вышел прямой дорогой к востоку');
+  SR.workOn(S, 1, 10); assert.equal(S.plots[1].state, 'built');
+  run(S, 25, env);
+  assert.ok(S.events.some((e) => e.type === 'reroute' && e.id === w.id), 'встал на обход'); assert.equal(SR.sideW(S, w), S.around[1]);
+  assert.equal(S.plots[1].dmg, 0, 'глухую стену не колотили'); assert.ok(!w.passed && !inside(w));
+  assert.ok(w.state === 'bang' || w.d < w.route.ring, 'идёт к воротам обхода или колотит их: ' + w.state);
+});
+const _p = { x: 0, z: 0, dx: 0, dz: 1 };
+test('27.11 кольцо: житель ушёл за стену за время замаха - удар мимо (не через частокол)', () => {
+  const { S, env } = ringIsland(); night(S);
+  const rt = env.routes(0, true), w = SR.spawn(S, 0, rt, { lair: 'x', sea: false }); w.d = rt.ring - RULES.gateGap; w.x = 0; w.z = 0;
+  SR.pointAt(rt, w.d, _p); w.x = _p.x; w.z = _p.z;
+  const P = { x: _p.x * 0.85, z: _p.z * 0.85 }; let hits = 0;   // житель уже внутри, в 1 от чудика
+  const env2 = { ...env, targets: () => [{ key: 'p', kind: 'person', tool: true, x: P.x, z: P.z }], hit: () => { hits++; return { kind: 'tool' }; } };
+  w.state = 'hit'; w.t = 0; w.tgt = { key: 'p', kind: 'person', x: P.x, z: P.z, r: RULES.catchR };
+  run(S, 1, env2); assert.equal(hits, 0, 'удар через стену'); assert.equal(w.loot, null);
+});
 console.log(`\n${passed} прошло, ${failed} упало`);
 if (failed) process.exit(1);

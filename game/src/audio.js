@@ -6,7 +6,31 @@
 import { PHONE } from './quality.js';
 import { LAY } from './layout.js';
 import { SHRINES_ON } from './terrain.js';   // святыни выключены - их звуков нет
+// 27.11 звук: баг Лёши 17:52 (Chrome на Mac) - на 165-й секунде сторож увидел "не число" и пересобрал контекст, звук пропал
+// насовсем, хотя других пересборок не было (новый контекст для сторожа "здоров"). Что делаем при AUDIO_NAN_GUARD:
+//  1. источник: параметры каждого голоса (tone, hit, grind, env, bus) проверяются на число и зажимаются в допустимый диапазон
+//     (частота 10 Гц..0.48 частоты дискретизации, добротность 0.05..20, пик 0.0002..4, длительности > 0) - "не число" в
+//     параметре больше не роняет звук на полпути, а просто пропускает голос;
+//  2. заслон перед выходом: AudioWorklet меняет "не число" и бесконечность на ноль. Нашли (tools/audio-nan-check.mjs, раздел
+//     "сколько живёт не число"): одно "не число" в фильтре держится в нём навсегда, в эхо с обратной связью - навсегда,
+//     в зале - 2.2 с. Раньше оно 2 с (шаг сторожа) уходило прямо в вывод браузера; на Mac это, по всей видимости, и глушит
+//     вывод вкладки целиком - новый контекст после пересборки звучит для сторожа, но не слышен. Заслон ещё и будит сторожа сразу;
+//  3. сторож лечит по месту, а не пересобирает контекст: у каждого голоса и постоянного слоя свой анализатор; "не число" в
+//     голосе - глушим голос, в слое - пересоздаём слой, и всегда - новые зал, эхо и сжатие в том же контексте. Не помогло
+//     за 3 с - весь граф заново в том же контексте; и только потом - новый контекст (как было);
+//  4. восстановление: контекст, который не удалось создать или который спит, будим и создаём в ближайшем жесте (и touchstart).
+// AUDIO_NAN_GUARD = false - как было
+const AUDIO_NAN_GUARD = true;
+// 27.11 звук: заслон "не число" -> 0 (и всё, что больше 4 по модулю), раз в 0.25 с сообщает, что поймал
+const FW_SRC = "registerProcessor('krai-nan-gate', class extends AudioWorkletProcessor { constructor() { super(); this.last = -1e9; }" +
+  ' process(ins, outs) { const i = ins[0], o = outs[0]; let bad = 0, nan = 0, big = 0;' +
+  ' for (let c = 0; c < o.length; c++) { const a = i && (i[c] || i[0]), b = o[c]; if (!a) { b.fill(0); continue; }' +
+  ' for (let k = 0; k < b.length; k++) { const x = a[k]; if (x > -4 && x < 4) b[k] = x; else { b[k] = 0; bad++; if (x !== x) nan++; else if (Math.abs(x) > big) big = Math.abs(x); } } }' +
+  ' if (bad && currentTime - this.last > 0.25) { this.last = currentTime; this.port.postMessage([bad, nan, big, currentTime]); } return true; } });';
+let fwUrl = null;
+const fwModule = () => fwUrl || (fwUrl = URL.createObjectURL(new Blob([FW_SRC], { type: 'application/javascript' })));
 export function createAudio() {
+  const G = AUDIO_NAN_GUARD;
   let ambNear = null;   // пункт 25 теста руками 3: тише при полном приближении камеры (setAmbNear)
   let coinI = 0, ambFloor = 0, pre = null, preBuf = null, ac = null, out = null, mix = null, big = null, amb = null, rev = null, echo = null, on = false, nbuf = null, duckT = 0, pumpId = 0, watch = null, watchBuf = null, watchT = 0, rebuilds = 0, nextChord = 0, chordI = 0, nextPluck = 0;
   const L = { x: 0, z: 0, dist: 50, detail: 0, far: 1, amb: 1, ndc: () => [0, 0] };
@@ -16,6 +40,25 @@ export function createAudio() {
   const R = (a, b) => a + Math.random() * (b - a), clamp = (x, a, b) => Math.min(b, Math.max(a, x));
   const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
   const any = (a) => a[(Math.random() * a.length) | 0];
+  // 27.11 звук: проверка чисел и диапазон частоты (выше 0.48 частоты дискретизации фильтр и генератор не нужны)
+  const fin = (...a) => { for (let i = 0; i < a.length; i++) if (typeof a[i] !== 'number' || !isFinite(a[i])) return false; return true; };
+  const fq = (f) => clamp(f, 10, (ac ? ac.sampleRate : 44100) * 0.48);
+  // 27.11 звук: голоса с анализатором (bus, пэды, щипки, удары ночи) - чтобы найти голос с "не числом" и заглушить только его.
+  // curName - чей это голос (имя из at(), фоновые звуки - по списку SCHED_NAMES, эмбиент - pad/pluck/boom)
+  const voices = []; let curName = '', loopSrc = null, comp = null, rg = null, fb = null, ef = null, fw = null, fwHits = 0, fwBad = false, fwLast = null, healAudioT = 0, heals = 0, healAt = -1e9, healStreak = 0, wallM = 0;
+  const chk = new Float32Array(256);
+  const nanIn = (an) => { try { an.getFloatTimeDomainData(chk); } catch (e) { return false; } for (let i = 0; i < chk.length; i++) if (!isFinite(chk[i])) return true; return false; };
+  function reg(node, holder, name, end) {
+    // 27.11 ревью 9: на телефоне анализаторы по голосам не ставим - в Chrome каждый AnalyserNode держит свой входной буфер
+    // (~256 КБ) и обрабатывается каждый квант даже без выхода; на поток монет и ударов это лишняя нагрузка и мусор. Телефон
+    // лечится без поимённого поиска: новый зал/эхо/сжатие, через 3 с - весь граф в том же контексте (heal, softRebuild)
+    if (!G || !ac || PHONE) return null;
+    try { const an = ac.createAnalyser(); an.fftSize = 256; node.connect(an); const v = { node, an, name: name || curName || '?', end: end || ac.currentTime + 1.5 }; voices.push(v); if (holder) holder.__v = v; return v; } catch (e) { return null; }
+  }
+  function pruneVoices() {
+    const t = ac.currentTime;
+    for (let i = voices.length - 1; i >= 0; i--) { const v = voices[i]; if (t > v.end + 0.5) { try { v.node.disconnect(v.an); } catch (e) { /* уже отключён */ } voices.splice(i, 1); } }
+  }
   const FOREST = [LAY.forestE, LAY.forestW, { x: LAY.forestE.x + 1.5, z: LAY.forestE.z + 2 }, { x: LAY.forestW.x - 1.5, z: LAY.forestW.z + 2 }, { x: 10, z: 3 }, { x: -11, z: -1 }];
   const MEADOW = [{ x: -5, z: 2.5 }, { x: 5, z: 3 }, { x: 0, z: -4.5 }, { x: 8, z: -1 }, { x: -8, z: -2 }, { x: -3, z: 7.5 }, { x: 8, z: 6 }, { x: -10, z: 4 }];
   const POND = LAY.pond, CAVE = { x: LAY.cave.x, z: LAY.cave.z - 0.8 }, FIRE = LAY.fire;
@@ -31,18 +74,20 @@ export function createAudio() {
   // шина одного события: громкость, панорама, доля эха. x === null - событие слышно везде (большая шина)
   function bus(x, z, vol, wet = 0.12, ech = 0, force = false) {
     if (!ac || !on) return null;
-    const glob = x === null, [g, p] = glob ? [1, z || 0] : spat(x, z), v = vol * g;
+    const glob = x === null, [g, p] = glob ? [1, z || 0] : spat(x, z); let v = vol * g;
     // не число в громкости или панораме - не звучим вовсе (пункт 4: "не число" в цепочке глушит фильтры до пересборки)
     if (!isFinite(v) || !isFinite(p) || v < 0.002 || live() > (PHONE ? 26 : 64) * (force ? 2 : 1)) return null;   // П2: и обязательным звукам потолок (вдвое выше), иначе поток монет без предела
-    const gn = ac.createGain(), pan = ac.createStereoPanner(); gn.gain.value = v; pan.pan.value = p; gn.connect(pan); pan.connect(glob ? big : mix);
+    if (G) { v = Math.min(v, 4); if (!fin(wet, ech)) { wet = 0.12; ech = 0; } }   // 27.11 звук: громкость шины и доли зала/эха - в пределах
+    const gn = ac.createGain(), pan = ac.createStereoPanner(); gn.gain.value = v; pan.pan.value = clamp(p, -1, 1); gn.connect(pan); pan.connect(glob ? big : mix);
     if (wet) { const s = ac.createGain(); s.gain.value = wet; pan.connect(s); s.connect(rev); }
     if (ech) { const s = ac.createGain(); s.gain.value = ech; pan.connect(s); s.connect(echo); }
+    if (G) reg(pan, gn);   // 27.11 звук: голос под присмотром сторожа
     return gn;
   }
-  const env = (g, t, a, peak, rel) => { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(peak, 0.0002), t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + rel); };
+  const env = (g, t, a, peak, rel) => { if (G) { a = Math.max(0.001, a); rel = Math.max(0.005, rel); peak = clamp(peak, 0.0002, 4); } g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(peak, 0.0002), t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + rel); };   // 27.11 звук: нарастание и спад > 0, пик в пределах
   // сколько голосов звучит сейчас: считаем по времени окончания, а не по событиям браузера - они могут не прийти
   const ends = [];
-  const track = (end) => { ends.push(end); };
+  const track = (end, dst) => { ends.push(end); if (dst && dst.__v && end > dst.__v.end) dst.__v.end = end; };   // 27.11 звук: и до какого времени держать анализатор голоса
   const live = () => { const t = ac ? ac.currentTime : 0; let n = 0; for (let i = ends.length - 1; i >= 0; i--) { if (ends[i] > t) n++; else ends.splice(i, 1); } return n; };
   // Тест руками 6, П5: потолок звуков работы по всей сцене - не больше HIT_CAP[тип] за последнюю секунду (слышимых: за кадром не
   // считаем). Сами удары - в кадр клипа (life.js hitTick). HIT_CAP = {} - без потолка, как было
@@ -57,24 +102,30 @@ export function createAudio() {
     q.push(t); return false;
   }
   function tone(dst, type, f0, f1, dur, peak, delay = 0, vib = 0, vibHz = 28, atk = 0.012) {
-    if (!dst) return; const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
+    if (!dst) return;
+    if (G) { if (!fin(f0, f1, dur, peak, delay, vib, vibHz, atk)) return; f0 = fq(f0); f1 = fq(f1); dur = Math.max(0.005, dur); delay = Math.max(0, delay); atk = Math.max(0.001, atk); vib = clamp(vib, -2000, 2000); vibHz = clamp(vibHz, 0.1, 200); }   // 27.11 звук: не число - голос пропускаем, остальное в пределы
+    const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
     o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
     if (vib) { const v = ac.createOscillator(), vg = ac.createGain(); v.frequency.value = vibHz; vg.gain.value = vib; v.connect(vg); vg.connect(o.frequency); v.start(t); v.stop(t + dur + atk + 0.1); }
-    env(g, t, atk, peak, dur); o.connect(g); g.connect(dst); o.start(t); o.stop(t + dur + atk + 0.1); track(t + dur + atk + 0.1);
+    env(g, t, atk, peak, dur); o.connect(g); g.connect(dst); o.start(t); o.stop(t + dur + atk + 0.1); track(t + dur + atk + 0.1, dst);
   }
   function hit(dst, ftype, freq, dur, peak, delay = 0, sweepTo = 0, q = 0.8, atk = 0) {
-    if (!dst) return; const t = ac.currentTime + delay, s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+    if (!dst) return;
+    if (G) { if (!fin(freq, dur, peak, delay, sweepTo, q, atk)) return; freq = fq(freq); if (sweepTo) sweepTo = fq(sweepTo); dur = Math.max(0.005, dur); delay = Math.max(0, delay); q = clamp(q, 0.05, 20); atk = Math.max(0, atk); }   // 27.11 звук: частота, добротность и время фильтра в пределах
+    const t = ac.currentTime + delay, s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
     s.buffer = nbuf; s.loop = true; f.type = ftype; f.Q.value = q; f.frequency.setValueAtTime(freq, t); if (sweepTo) f.frequency.exponentialRampToValueAtTime(sweepTo, t + dur);
-    env(g, t, atk || Math.min(0.05, dur * 0.2), peak, dur); s.connect(f); f.connect(g); g.connect(dst); s.start(t, Math.random() * 1.5); s.stop(t + dur + (atk || 0.05) + 0.2); track(t + dur + (atk || 0.05) + 0.2);
+    env(g, t, atk || Math.min(0.05, dur * 0.2), peak, dur); s.connect(f); f.connect(g); g.connect(dst); s.start(t, Math.random() * 1.5); s.stop(t + dur + (atk || 0.05) + 0.2); track(t + dur + (atk || 0.05) + 0.2, dst);
   }
 
   // скрежет: шум через перегруз и частую дрожь громкости
   function grind(dst, freq, dur, peak, delay, tremHz) {
-    if (!dst) return; const t = ac.currentTime + delay, s = ac.createBufferSource(), f = ac.createBiquadFilter(), sh = ac.createWaveShaper(), g = ac.createGain(), tr = ac.createGain(), l = ac.createOscillator(), lg = ac.createGain();
+    if (!dst) return;
+    if (G) { if (!fin(freq, dur, peak, delay, tremHz)) return; freq = fq(freq); dur = Math.max(0.01, dur); delay = Math.max(0, delay); }   // 27.11 звук
+    const t = ac.currentTime + delay, s = ac.createBufferSource(), f = ac.createBiquadFilter(), sh = ac.createWaveShaper(), g = ac.createGain(), tr = ac.createGain(), l = ac.createOscillator(), lg = ac.createGain();
     s.buffer = nbuf; s.loop = true; f.type = 'bandpass'; f.Q.value = 2.2; f.frequency.setValueAtTime(freq, t); f.frequency.exponentialRampToValueAtTime(freq * 0.6, t + dur);
     const c = new Float32Array(256); for (let i = 0; i < 256; i++) c[i] = Math.tanh((i / 128 - 1) * 6); sh.curve = c;
     env(g, t, dur * 0.45, peak, dur * 0.55); tr.gain.value = 0.5; l.type = 'sawtooth'; l.frequency.value = tremHz; lg.gain.value = 0.5; l.connect(lg); lg.connect(tr.gain);
-    s.connect(f); f.connect(sh); sh.connect(g); g.connect(tr); tr.connect(dst); s.start(t, Math.random() * 1.5); l.start(t); s.stop(t + dur + 0.3); l.stop(t + dur + 0.3); track(t + dur + 0.3);
+    s.connect(f); f.connect(sh); sh.connect(g); g.connect(tr); tr.connect(dst); s.start(t, Math.random() * 1.5); l.start(t); s.stop(t + dur + 0.3); l.stop(t + dur + 0.3); track(t + dur + 0.3, dst);
   }
   // ---------- эмбиент: медленные аккорды и редкие ноты ----------
   const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
@@ -91,6 +142,7 @@ export function createAudio() {
   let nightK = 0, nextPulse = 0, nextBoom = 0;
   function boom(t, k) {   // глухой удар: низкий синус вниз и шум под фильтром, длинный хвост в ревер
     const g = ac.createGain(), sd = ac.createGain(); g.connect(amb); sd.gain.value = 0.6; g.connect(sd); sd.connect(rev); g.gain.value = 1;
+    if (G) reg(g, g, 'boom', t + 1.3);   // 27.11 звук
     tone(g, 'sine', 72, 36, 1.1, 0.3 * k, t - ac.currentTime, 0, 28, 0.004); hit(g, 'lowpass', 180, 0.5, 0.14 * k, t - ac.currentTime, 60, 0.7, 0.004);
   }
   function pad(m, t, dur, peak, bass) {
@@ -98,12 +150,14 @@ export function createAudio() {
     g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + dur * 0.36); g.gain.setValueAtTime(peak, t + dur * 0.55); g.gain.linearRampToValueAtTime(0.0001, t + dur);
     for (const [type, det, k] of bass ? [['sine', 0, 1], ['triangle', 3, 0.3]] : [['triangle', -5, 0.6], ['sine', 4, 0.8], ['sine', 1204, 0.12]]) { const o = ac.createOscillator(), og = ac.createGain(); o.type = type; o.frequency.value = hz(m); o.detune.value = det; og.gain.value = k; o.connect(og); og.connect(f); o.start(t); o.stop(t + dur + 0.1); }
     f.connect(g); g.connect(amb); const sd = ac.createGain(); sd.gain.value = 0.5; g.connect(sd); sd.connect(rev);
+    if (G) reg(g, null, 'pad', t + dur + 0.2);   // 27.11 звук
   }
   function pluck(m, t, peak, pn) {
     const o = ac.createOscillator(), o2 = ac.createOscillator(), g = ac.createGain(), g2 = ac.createGain(), p = ac.createStereoPanner(), sd = ac.createGain();
     o.type = 'sine'; o.frequency.value = hz(m); o2.type = 'sine'; o2.frequency.value = hz(m) * 3.01; g2.gain.value = 0.12; p.pan.value = pn;
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + 3.2);
     o.connect(g); o2.connect(g2); g2.connect(g); g.connect(p); p.connect(amb); sd.gain.value = 0.9; p.connect(sd); sd.connect(rev); o.start(t); o2.start(t); o.stop(t + 3.4); o2.stop(t + 3.4);
+    if (G) reg(p, null, 'pluck', t + 3.5);   // 27.11 звук
   }
   function ambient(t) {
     if (L.amb < 0.02) { nextChord = Math.max(nextChord, t); nextPluck = Math.max(nextPluck, t); return; } // вблизи не тратим силы на то, чего не слышно
@@ -151,6 +205,58 @@ export function createAudio() {
   let brokeAt = -1e9;
   const tell = (r) => { try { const st = typeof window !== 'undefined' && window.__dbg && window.__dbg.stats; if (st && st.send && whySent < 6) { whySent++; st.send('error.caught', { message: 'audio.rebuild ' + r, source: 'audio.js', line: 0, rebuilds, why: why.join(', ').slice(0, 160) }); } } catch (e) { /* статистика не должна ломать звук */ } };
   const broke = (r) => { const n = performance.now(); if (r !== 'closed' && n - brokeAt < 5000) return false; brokeAt = n; why.push(Math.round(n / 1000) + 's ' + r); if (why.length > 8) why.shift(); rebuild(); tell(r); return true; };   // не чаще раза в 5 с
+  // 27.11 звук: лечение по месту (AUDIO_NAN_GUARD). Сторож заметил "не число" (анализаторы смеси и выхода раз в 0.5 с или
+  // сразу - сигнал заслона): голоса и слои с "не числом" глушим/пересоздаём, зал, эхо и сжатие - новые в этом же контексте.
+  // Снова "не число" в течение 3 с - весь граф заново в том же контексте ('graph'); и в третий раз - новый контекст (broke).
+  // Причина - в why ('heal voice:имя', 'heal loop3', 'heal tail', 'heal graph') и в статистику (audio.heal ...), не чаще 6 за сессию.
+  const note = (r) => { why.push(Math.round(performance.now() / 1000) + 's ' + r); if (why.length > 8) why.shift(); };
+  const tellHeal = (r) => { try { const st = typeof window !== 'undefined' && window.__dbg && window.__dbg.stats; if (st && st.send && whySent < 6) { whySent++; st.send('error.caught', { message: 'audio.heal ' + r, source: 'audio.js', line: 0, rebuilds, heals, why: why.join(', ').slice(0, 160) }); } } catch (e) { /* статистика не должна ломать звук */ } };
+  function heal() {
+    const n = performance.now(); healStreak = n - healAt < 3000 ? healStreak + 1 : 1; healAt = n; heals++; healAudioT = ac.currentTime + 0.03;
+    if (healStreak >= 3) { healStreak = 0; if (!broke('nan')) healAt = -1e9; return; }   // в этом контексте не лечится - новый контекст (как было)
+    if (healStreak === 2) { softRebuild(); note('heal graph'); tellHeal('graph'); return; }
+    const hit = [];
+    for (let i = voices.length - 1; i >= 0; i--) { const v = voices[i]; if (nanIn(v.an)) { hit.push(v.name); try { v.node.disconnect(); } catch (e) { /* уже отключён */ } voices.splice(i, 1); } }
+    for (const l of loops) if (l.an && nanIn(l.an)) { hit.push('loop' + l.i); stopLoop(l); makeLoop(l); }
+    remakeTail();   // зал, эхо и сжатие могли набрать "не число" (эхо держит его навсегда) - новые
+    const r = hit.length ? 'voice:' + [...new Set(hit)].slice(0, 4).join('+') : 'tail';
+    note('heal ' + r); tellHeal(r);
+  }
+  // имена фоновых звуков (порядок P(...) в buildGraph) - для why и статистики
+  const SCHED_NAMES = ['geyser', 'tinkSteam', 'drumStone', 'bellSpirit', 'crackle', 'log', 'birds', 'woodpecker', 'owl', 'crickets', 'frogs', 'pondPlop', 'caveDrops', 'wave', 'springs', 'crystals', 'treeChime', 'spotCall'];
+  // проверка лечения (tools/audio-nan-check.mjs): "не число" в голос (держится 30 с, как застрявший фильтр), импульс в эхо
+  // (эхо держит его навсегда), в слой или прямо в выход (лечится только новым графом)
+  function poison(kind = 'voice') {
+    if (!ac || !on) return false;
+    const s = ac.createConstantSource(), w = ac.createWaveShaper(), t = ac.currentTime;
+    if (kind === 'echo') { w.curve = new Float32Array([0, 0, 0, 0, NaN]); s.offset.setValueAtTime(0, t); s.offset.setValueAtTime(1, t + 0.05); s.offset.setValueAtTime(0, t + 0.06); s.connect(w); w.connect(echo); s.start(); s.stop(t + 0.5); return true; }
+    w.curve = new Float32Array([NaN, NaN]); s.connect(w); s.start(); s.stop(t + 30);
+    if (kind === 'voice') { curName = 'poison'; const b = bus(null, 0, 0.5, 0.12, 0, true); curName = ''; if (!b) return false; w.connect(b); if (b.__v) b.__v.end = t + 30; return true; }
+    if (kind === 'loop') { w.connect(loops[1].g); return true; }
+    if (kind === 'master') { w.connect(out); return true; }
+    return false;
+  }
+  function stopLoop(l) {
+    for (const s of l.src || []) { try { s.stop(); } catch (e) { /* не запущен */ } }
+    for (const nd of [l.g, l.pan, l.send, l.an]) { if (nd) try { nd.disconnect(); } catch (e) { /* уже */ } }
+  }
+  function remakeTail() {
+    for (const nd of [out, comp, rg, ef, fb, echo, rev, watch]) { if (nd) try { nd.disconnect(); } catch (e) { /* уже */ } }
+    makeTail();
+    for (const l of loops) { try { l.send.disconnect(); } catch (e) { /* уже */ } l.send.connect(rev); }
+  }
+  function resetState() {
+    loops.length = 0; sched.length = 0; ends.length = 0; nextChord = 0; nextPluck = 0; nextPulse = 0; nextBoom = 0; duckT = 0; for (const k in capQ) capQ[k].length = 0;   // ревью раунда 6: часы нового контекста с нуля - метки потолка старого контекста глушили бы удары
+    voices.length = 0; mute = 0; deaf = 0; duckAt = 0;
+  }
+  // весь граф заново в том же контексте: жеста не нужно, контекст уже звучит
+  function softRebuild() {
+    for (const l of loops) stopLoop(l);
+    for (const v of voices) { try { v.node.disconnect(); } catch (e) { /* уже */ } }
+    for (const nd of [mix, big, amb, out, comp, rg, ef, fb, echo, rev, pre, watch]) { if (nd) try { nd.disconnect(); } catch (e) { /* уже */ } }
+    resetState(); buildGraph(); wallW = performance.now();
+    out.gain.setTargetAtTime(on ? 0.9 : 0, ac.currentTime, 0.15);
+  }
   function pump() {
     if (!ac || !on) return;
     if (ac.state === 'closed') { broke('closed'); return; }
@@ -159,9 +265,27 @@ export function createAudio() {
     const t = ac.currentTime, now = performance.now();
     if (t !== clockT) { clockT = t; clockAt = now; clockStuck = false; } else if (now - clockAt > 1500 && document.visibilityState === 'visible') clockStuck = true;   // часы звука встали при "running" - пересборка по нажатию (wake)
     if (clockStuck) return;
+    if (G) { curName = 'amb'; pruneVoices(); }
     try { amb.gain.setTargetAtTime(isFinite(L.amb) ? L.amb * 0.9 : 0.33, t, 0.4); ambient(t); } catch (e) { /* не число в эмбиенте - пропускаем такт */ }
+    curName = '';
     // кадры встали (пауза меню и формы, вкладка в фоне), а приглушение большого события ещё держится - отпускаем по часам звука
     if (t - frameT > 0.5 && duckT > 0) { duckT = Math.max(0, duckT - Math.max(0, t - duckAt)); duckAt = t; if (duckT <= 0) mix.gain.setTargetAtTime(1, t, 0.9); }
+    if (G) {
+      // 27.11 звук: "не число" ищем раз в 0.5 с (и сразу по сигналу заслона), тишину - как раньше, раз в 2 с
+      const fwNow = fwBad; fwBad = false;
+      if (fwNow || now - wallW > 500) {
+        wallW = now; watchT = t; let bad = fwNow; const pk = [0, 0];
+        [[watch, watchBuf], [pre, preBuf]].forEach(([an, buf], j) => { an.getFloatTimeDomainData(buf); for (let i = 0; i < buf.length; i++) { const x = buf[i]; if (!isFinite(x)) { bad = true; break; } pk[j] = Math.max(pk[j], Math.abs(x)); } });
+        if (bad) { mute = deaf = 0; heal(); }
+        else if (now - wallM > 2000) {
+          wallM = now; const loud = out.gain.value > 0.5 && t - frameT < 3;
+          mute = loud && pk[0] === 0 && pk[1] === 0 ? mute + 1 : 0;
+          deaf = loud && pk[0] === 0 && pk[1] > 1e-4 ? deaf + 1 : 0;
+          if (mute >= 3) { mute = deaf = 0; broke('silent'); } else if (deaf >= 3) { mute = deaf = 0; broke('deaf'); }
+        }
+      }
+      return;
+    }
     if (now - wallW > 2000) {
       wallW = now; watchT = t; let bad = false; const pk = [0, 0];
       [[watch, watchBuf], [pre, preBuf]].forEach(([an, buf], j) => { an.getFloatTimeDomainData(buf); for (let i = 0; i < buf.length; i++) { const x = buf[i]; if (!isFinite(x)) { bad = true; break; } pk[j] = Math.max(pk[j], Math.abs(x)); } });
@@ -173,44 +297,69 @@ export function createAudio() {
   }
   function rebuild() {
     rebuilds++; try { const c = ac.close(); if (c && c.catch) c.catch(() => {}); } catch (e) { /* уже закрыт */ }
-    ac = null; loops.length = 0; sched.length = 0; ends.length = 0; nextChord = 0; nextPluck = 0; nextPulse = 0; nextBoom = 0; duckT = 0; for (const k in capQ) capQ[k].length = 0;   // ревью раунда 6: часы нового контекста с нуля - метки потолка старого контекста глушили бы удары
-    watchT = 0; frameT = -9; duckAt = 0; mute = 0; deaf = 0; wallW = performance.now(); clockT = -1; clockStuck = false;   // тест руками 3 (раунд 4, п. 2): часы нового контекста идут с нуля - без сброса сторож молчал до прежнего времени
+    ac = null; fw = null; resetState(); healStreak = 0; healAudioT = 0;
+    watchT = 0; frameT = -9; wallW = performance.now(); clockT = -1; clockStuck = false;   // тест руками 3 (раунд 4, п. 2): часы нового контекста идут с нуля - без сброса сторож молчал до прежнего времени
     unlock(); if (ac && on) { if (ac.resume) ac.resume().catch(() => {}); out.gain.setTargetAtTime(0.9, ac.currentTime, 0.15); }
   }
 
   // постоянные слои
   function addLoop(build, pts, base, cond) {
+    const l = { build, pts, base, cond, i: loops.length }; makeLoop(l); loops.push(l);
+  }
+  // 27.11 звук: слой можно пересоздать (лечение): источники слоя собираются в l.src, свой анализатор - l.an
+  function makeLoop(l) {
     const g = ac.createGain(), pan = ac.createStereoPanner(); g.gain.value = 0; g.connect(pan); pan.connect(mix);
     const send = ac.createGain(); send.gain.value = 0.15; pan.connect(send); send.connect(rev);
-    build(g); loops.push({ g, pan, pts, base, cond });
+    loopSrc = []; l.build(g); l.src = loopSrc; loopSrc = null; l.g = g; l.pan = pan; l.send = send;
+    if (G) { l.an = ac.createAnalyser(); l.an.fftSize = 256; pan.connect(l.an); }
   }
   const nz = (dst, type, freq, q, gain, lfoHz = 0, lfoGain = 0, lfoFreq = 0) => {
     const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = nbuf; s.loop = true; f.type = type; f.frequency.value = freq; f.Q.value = q; g.gain.value = gain;
-    s.connect(f); f.connect(g); g.connect(dst); s.start(0, Math.random() * 1.5);
-    if (lfoHz) { const l = ac.createOscillator(); l.frequency.value = lfoHz; if (lfoGain) { const a = ac.createGain(); a.gain.value = lfoGain; l.connect(a); a.connect(g.gain); } if (lfoFreq) { const b = ac.createGain(); b.gain.value = lfoFreq; l.connect(b); b.connect(f.frequency); } l.start(); }
+    s.connect(f); f.connect(g); g.connect(dst); s.start(0, Math.random() * 1.5); if (loopSrc) loopSrc.push(s);
+    if (lfoHz) { const l = ac.createOscillator(); l.frequency.value = lfoHz; if (lfoGain) { const a = ac.createGain(); a.gain.value = lfoGain; l.connect(a); a.connect(g.gain); } if (lfoFreq) { const b = ac.createGain(); b.gain.value = lfoFreq; l.connect(b); b.connect(f.frequency); } l.start(); if (loopSrc) loopSrc.push(l); }
   };
   const osc = (dst, type, freq, gain, lfoHz = 0, lfoGain = 0) => {
-    const o = ac.createOscillator(), g = ac.createGain(); o.type = type; o.frequency.value = freq; g.gain.value = gain; o.connect(g); g.connect(dst); o.start();
-    if (lfoHz) { const l = ac.createOscillator(), a = ac.createGain(); l.frequency.value = lfoHz; a.gain.value = lfoGain; l.connect(a); a.connect(g.gain); l.start(); }
+    const o = ac.createOscillator(), g = ac.createGain(); o.type = type; o.frequency.value = freq; g.gain.value = gain; o.connect(g); g.connect(dst); o.start(); if (loopSrc) loopSrc.push(o);
+    if (lfoHz) { const l = ac.createOscillator(), a = ac.createGain(); l.frequency.value = lfoHz; a.gain.value = lfoGain; l.connect(a); a.connect(g.gain); l.start(); if (loopSrc) loopSrc.push(l); }
   };
 
   function unlock() {
     if (ac) return;
     // На телефоне просим звук с запасом по времени: задержка в десятки миллисекунд не слышна, зато нет хрипа, когда процессор занят картинкой.
     try { const AC = window.AudioContext || window.webkitAudioContext; ac = PHONE ? new AC({ latencyHint: 'playback' }) : new AC(); } catch (e) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e2) { ac = null; return; } }
-    const comp = ac.createDynamicsCompressor(); comp.threshold.value = -14; comp.knee.value = 8; comp.ratio.value = 9; comp.attack.value = 0.01; comp.release.value = 0.3; comp.connect(ac.destination);
-    out = ac.createGain(); out.gain.value = 0; out.connect(comp);
+    buildGraph();
+    // 27.11 звук: заслон перед выходом - модуль грузится раз на контекст; пока не загружен, сжатие идёт прямо в выход
+    if (G && ac.audioWorklet && typeof AudioWorkletNode !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL) {
+      const my = ac;
+      try {
+        my.audioWorklet.addModule(fwModule()).then(() => {
+          if (ac !== my || my.state === 'closed' || fw) return;
+          fw = new AudioWorkletNode(my, 'krai-nan-gate', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+          fw.port.onmessage = (m) => { fwHits++; fwLast = m.data; if (!(m.data && m.data[3] < healAudioT)) fwBad = true; };   // сообщения, посланные до лечения (главный поток занят - приходят поздно), не считаем
+          fw.connect(my.destination); try { comp.disconnect(my.destination); } catch (e) { /* уже */ } comp.connect(fw);
+        }).catch(() => { /* нет модулей - без заслона, сторож остаётся */ });
+      } catch (e) { /* без заслона */ }
+    }
+  }
+  // 27.11 звук: хвост графа (сжатие, выход, зал, эхо) - отдельно, чтобы лечение могло заменить его в том же контексте
+  function makeTail() {
+    comp = ac.createDynamicsCompressor(); comp.threshold.value = -14; comp.knee.value = 8; comp.ratio.value = 9; comp.attack.value = 0.01; comp.release.value = 0.3; comp.connect(fw && fw.context === ac ? fw : ac.destination);
+    out.connect(comp);
     watch = ac.createAnalyser(); watch.fftSize = 256; watchBuf = new Float32Array(256); comp.connect(watch);
+    // эхо зала: затухающий шум вместо записи помещения
+    // эхо - самая тяжёлая часть звука, на телефоне оно вдвое короче
+    rev = ac.createConvolver(); { const n = (ac.sampleRate * (PHONE ? 1.0 : 2.2)) | 0, ir = ac.createBuffer(2, n, ac.sampleRate); for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3.2); } rev.buffer = ir; }
+    rg = ac.createGain(); rg.gain.value = 0.6; rev.connect(rg); rg.connect(out);
+    // пещерное эхо: задержка с обратной связью
+    echo = ac.createDelay(1); echo.delayTime.value = 0.31; fb = ac.createGain(); fb.gain.value = 0.48; ef = ac.createBiquadFilter(); ef.type = 'lowpass'; ef.frequency.value = 1800; echo.connect(ef); ef.connect(fb); fb.connect(echo); ef.connect(out);
+  }
+  function buildGraph() {
+    out = ac.createGain(); out.gain.value = 0;
     pre = ac.createAnalyser(); pre.fftSize = 256; preBuf = new Float32Array(256);
     mix = ac.createGain(); mix.connect(out); mix.connect(pre); big = ac.createGain(); big.connect(out); amb = ac.createGain(); amb.gain.value = 0; amb.connect(mix);
     nbuf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
     { const d = nbuf.getChannelData(0); let b = 0; for (let i = 0; i < d.length; i++) { const w = Math.random() * 2 - 1; b = (b + 0.04 * w) / 1.04; d[i] = w * 0.35 + b * 4; } }
-    // эхо зала: затухающий шум вместо записи помещения
-    // эхо - самая тяжёлая часть звука, на телефоне оно вдвое короче
-    rev = ac.createConvolver(); { const n = (ac.sampleRate * (PHONE ? 1.0 : 2.2)) | 0, ir = ac.createBuffer(2, n, ac.sampleRate); for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3.2); } rev.buffer = ir; }
-    const rg = ac.createGain(); rg.gain.value = 0.6; rev.connect(rg); rg.connect(out);
-    // пещерное эхо: задержка с обратной связью
-    echo = ac.createDelay(1); echo.delayTime.value = 0.31; const fb = ac.createGain(); fb.gain.value = 0.48; const ef = ac.createBiquadFilter(); ef.type = 'lowpass'; ef.frequency.value = 1800; echo.connect(ef); ef.connect(fb); fb.connect(echo); ef.connect(out);
+    makeTail();
 
     // море: с высоты тихая подложка под эмбиент, вблизи шумит только тот берег, что в кадре
     addLoop((d) => { nz(d, 'lowpass', 520, 0.4, 0.5, 0.11, 0.28); nz(d, 'bandpass', 2400, 0.5, 0.06, 0.07, 0.04); }, null, 0.11, () => 0.25 + 0.75 * L.far);
@@ -337,6 +486,7 @@ export function createAudio() {
     birth(_x, _z, T = 1.8) {
       const b = bus(null, 0, 0.8, 0.7, 0, true); if (!b) return;
       const t0 = ac.currentTime + 0.03, end = T + 2.7;
+      if (b.__v) b.__v.end = t0 + end + 0.3;   // 27.11 звук: анализатор голоса держим до конца музыки
       duckT = Math.max(duckT, end); nextChord = Math.max(nextChord, t0 + end - 0.6); chordI = 0; nextPluck = Math.max(nextPluck, t0 + end + 1);
       // нота с плавным нарастанием (линейно до пика к at), держится до hold и тает к end; m2 - куда скользит к T
       const note = (type, m, at, peak, hold, fin, m2 = m, det = 0, vib = 0, dst = b) => {
@@ -381,8 +531,10 @@ export function createAudio() {
         // жеста отклоняют. Раньше будили только на pointerdown и keydown - на iPhone жестом для звука считается касание целиком
         // (touchend, click), а не pointerdown, поэтому джойстик и касания звук не будили. Теперь будим и на них; если контекст
         // не ожил дольше 1.5 с, в жесте пересобираем его (новый контекст, созданный в жесте, браузер пускает звучать)
-        const GESTURE = new Set(['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']);
+        // 27.11 звук: и touchstart; контекста нет (не создался или пересборка не смогла) - создаём в этом жесте
+        const GESTURE = new Set(['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'keydown']);
         const wake = (e) => {
+          if (G && on && !ac && e && GESTURE.has(e.type)) { wakes++; rebuilds++; unlock(); if (ac) { if (ac.resume) ac.resume().catch(() => {}); out.gain.setTargetAtTime(0.9, ac.currentTime, 0.15); note('wake new'); } return; }
           if (!on || !ac) return; wakes++;
           if (ac.state === 'closed') { rebuild(); return; }
           if (clockStuck && e && GESTURE.has(e.type)) { broke('clock'); return; }   // ревью: вставшие часы - пересборка только в жесте
@@ -391,7 +543,7 @@ export function createAudio() {
           if (e && e.type !== 'visibilitychange' && waitT && performance.now() - waitT > 1500) { waitT = 0; rebuild(); }
         };
         document.addEventListener('visibilitychange', wake); window.addEventListener('pageshow', wake); window.addEventListener('focus', wake);
-        for (const t of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(t, wake, true);
+        for (const t of G ? ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'keydown'] : ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(t, wake, true);
       }
     },
     get on() { return on && !!ac; },
@@ -401,8 +553,8 @@ export function createAudio() {
     setAmbFloor(v) { ambFloor = Math.max(0, Math.min(1, +v || 0)); },
     // музыка тише вблизи (тест руками 3, п. 25): k - доля громкости при расстоянии камеры d0 и ближе, к d1 - снова полная; плавно
     setAmbNear(k, d0, d1) { ambNear = k >= 1 || !(d1 > d0) ? null : { k: Math.max(0, +k || 0), d0, d1 }; },
-    get _dbg() { return { ac, out, live: ac ? live() : 0, amb, mix, big, rebuilds, mute, deaf, why, get clockStuck() { return clockStuck; }, L, frameT, duckT, wakes, get waitT() { return waitT; }, raw: (n, x, z, k) => E[n](x, z, k), spat }; },   // raw - без перехвата ошибок (проверки)
-    at(name, x, z, k) { if (ac && on && E[name]) { if (HIT_CAP[name] && capped(name, x, z)) return; try { E[name](x, z, k); } catch (e) { /* не число в синтезе - этот звук пропадает, остальные живут */ } } },
+    get _dbg() { return { ac, out, live: ac ? live() : 0, amb, mix, big, rebuilds, mute, deaf, why, get clockStuck() { return clockStuck; }, L, frameT, duckT, wakes, get waitT() { return waitT; }, raw: (n, x, z, k) => E[n](x, z, k), spat, guard: G, get heals() { return heals; }, get fwHits() { return fwHits; }, get fw() { return !!fw; }, get fwLast() { return fwLast; }, get voices() { return voices.length; }, poison, nodes: () => ({ comp, rg, ef, fb, echo, rev, out, mix, big, amb, fw }) }; },   // raw - без перехвата ошибок (проверки)
+    at(name, x, z, k) { if (ac && on && E[name]) { if (HIT_CAP[name] && capped(name, x, z)) return; curName = name; try { E[name](x, z, k); } catch (e) { /* не число в синтезе - этот звук пропадает, остальные живут */ } curName = ''; } },   // 27.11 звук: curName - чей голос
     // раз в кадр: где слушатель и что сейчас есть на острове
     frame(dt, lis, st) {
       if (!ac || !on) return;
@@ -419,7 +571,7 @@ export function createAudio() {
         const v = l.base * g * l.cond(); if (isFinite(v) && isFinite(p)) { l.g.gain.setTargetAtTime(v, t, 0.25); l.pan.pan.setTargetAtTime(p, t, 0.25); }
       }
       const d = Math.min(dt, 0.1);
-      for (const s of sched) { const r = s.rate() * d; if (r > 0 && Math.random() < r) { try { s.fn(); } catch (e) { /* см. at() */ } } }
+      for (let i = 0; i < sched.length; i++) { const s = sched[i], r = s.rate() * d; if (r > 0 && Math.random() < r) { curName = SCHED_NAMES[i] || 'sched' + i; try { s.fn(); } catch (e) { /* см. at() */ } curName = ''; } }
     },
   };
 }

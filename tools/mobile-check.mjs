@@ -5,6 +5,7 @@
 // (без ?lite); desk - на компьютере (1280x800, мышь) джойстика нет.
 // Запуск из папки island-check после сборки: node tools/mobile-check.mjs [шаги через запятую: touch,layout,quality,desk]
 // Снимки - shots/mb-*.png. Порт 8231 (PORT=... - другой).
+// 27.11 UI: в проверке раскладки - и плашка жителей (folk, folk-hud.js), и подсказка управления (move, spirit.js MOVE_HINT_LEARN).
 import { createRequire } from 'node:module'; import http from 'node:http'; import { readFile } from 'node:fs/promises'; import { extname, join, dirname } from 'node:path'; import { fileURLToPath } from 'node:url';
 const require = createRequire('/opt/npm-tools/node_modules/'); const { chromium } = require('playwright');
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.glb': 'model/gltf-binary', '.png': 'image/png', '.jpg': 'image/jpeg' };
@@ -123,9 +124,9 @@ async function touchStep() {
 
 // ---- вёрстка: прямоугольники видимых плашек не пересекаются
 const RECTS = `(()=>{const out=[];const add=(n,el)=>{if(!el)return;const cs=getComputedStyle(el);if(el.hidden||cs.display==='none'||cs.visibility==='hidden'||+cs.opacity<0.05)return;const r=el.getBoundingClientRect();if(r.width<2||r.height<2)return;out.push({n,l:r.left,t:r.top,r:r.right,b:r.bottom});};
-add('bar',document.querySelector('.hud.bar'));add('bug',document.getElementById('krai-bug'));add('dial',document.querySelector('.hud.dial'));add('faith',document.querySelector('.hud.faith'));add('hint',document.getElementById('hint'));add('path',document.getElementById('path'));
+add('bar',document.querySelector('.hud.bar'));add('bug',document.getElementById('krai-bug'));add('dial',document.querySelector('.hud.dial'));add('faith',document.querySelector('.hud.faith'));add('folk',document.querySelector('.hud.folk'));add('move',document.querySelector('.hud.sp-move'));add('hint',document.getElementById('hint'));add('path',document.getElementById('path'));
 add('toast',document.querySelector('.eco-toast'));add('stick',document.querySelector('.mi-stick'));document.querySelectorAll('.sp-hint').forEach((e,i)=>add('sign'+i,e));
-const off=out.filter(r=>r.l<-1||r.t<-1||r.r>innerWidth+1||r.b>innerHeight+1).map(r=>r.n);const hit=[];for(let i=0;i<out.length;i++)for(let j=i+1;j<out.length;j++){const a=out[i],b=out[j];if(/^sign/.test(a.n)&&/^sign/.test(b.n))continue;if(/^sign/.test(a.n)||/^sign/.test(b.n)){if(!/stick|bar|faith|dial/.test(a.n+b.n))continue;}
+const off=out.filter(r=>r.l<-1||r.t<-1||r.r>innerWidth+1||r.b>innerHeight+1).map(r=>r.n);const hit=[];for(let i=0;i<out.length;i++)for(let j=i+1;j<out.length;j++){const a=out[i],b=out[j];if(/^sign/.test(a.n)&&/^sign/.test(b.n))continue;if(/^sign/.test(a.n)||/^sign/.test(b.n)){if(!/stick|bar|faith|folk|dial/.test(a.n+b.n))continue;}
 if(a.l<b.r-1&&b.l<a.r-1&&a.t<b.b-1&&b.t<a.b-1)hit.push(a.n+'/'+b.n);}return {out:out.map(r=>r.n+':'+[r.l,r.t,r.r,r.b].map(Math.round).join(',')),hit,off,scroll:[document.documentElement.scrollWidth,document.documentElement.scrollHeight,innerWidth,innerHeight]};})()`;
 async function layoutCheck(name) {
   const r = await ev(RECTS); console.log('     ' + r.out.join(' | '));

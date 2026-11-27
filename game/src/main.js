@@ -34,6 +34,7 @@ import { SPIRIT_ON, SPIRIT } from './spirit-rules.js';   // направлени
 import { createSpiritView } from './spirit.js';
 import { initMobileInput } from './mobile-input.js';   // телефон: джойстик, касание - пробел, щипок - зум (на компьютере ничего)
 import { createOnboard, ONB_KEY } from './onboard.js';   // онбординг духа: короткие шаги со стрелкой (тест руками 2, пункт 12)
+import { createFolkHud } from './folk-hud.js';   // 27.11 UI: плашка жителей под "Вера" (флаг FOLK_HUD там же)
 import './menu.js';
 import { PERF, FPS_ON, staticDirty, TILT, createDynRes, applyAniso, countPixels } from './perf.js';
 import { createShadowFit } from './shadow-fit.js';   // оптимизация кадра 27.11: флаги шагов, ?perf=0 - как было, ?fps - счётчик в углу   // меню настроек вместо нижней панели (26.11 14:27): ставит свои обработчики при загрузке, до spirit.js и кнопок ниже
@@ -47,7 +48,7 @@ const ALL = SHOWCASE || /[?&]all/.test(location.search);
 // чтобы обновление страницы не стирало прогресс снова. Облако Telegram не трогаем: его стирает кнопка "Начать заново"
 const NEW = /[?&]new\b/.test(location.search);
 // тест руками 5, П3: "Начать заново" (меню и экран проигрыша) стирает то же, что ?new, - и пройденные шаги онбординга
-const FRESH_KEYS = ['island_save_v2', 'island-siege-v1', 'island-defense-v1', 'island-hint-raid', 'island-onb-v1'];
+const FRESH_KEYS = ['island_save_v2', 'island-siege-v1', 'island-defense-v1', 'island-hint-raid', 'island-onb-v1', 'island-hint-tribute'];   // 27.11 UI: подсказка дани (spirit.js TRIBUTE_HINT) - заново с новой партией
 const wipeFresh = () => { try { for (const k of FRESH_KEYS) localStorage.removeItem(k); } catch (err) { /* нет памяти */ } };
 if (NEW) { try { wipeFresh(); history.replaceState(null, '', location.pathname + location.search.replace(/([?&])new\b(=[^&]*)?&?/, '$1').replace(/[?&]$/, '') + location.hash); } catch (err) { /* нет памяти */ } }
 // ?dev - ручные переключатели для проверок: кнопка "Вечер" и клавиша E
@@ -316,6 +317,7 @@ const spirit = SPIRIT_ON ? createSpiritView(ctx, { camera, controls, siege }) : 
 ctx.spirit = spirit;
 if (spirit) initMobileInput({ spirit, controls, canvas, econ });
 // онбординг (пункт 12): шаги найм - земля - плотницкая - молот - дом - закат; ?showcase и ?all - без него
+const folkHud = spirit ? createFolkHud({ econ, born: () => spirit.born() }) : null;   // 27.11 UI: жители, свободные, бродяги, воины (до онбординга: его надпись у края обходит плашку)
 const onboard = spirit && !ALL ? createOnboard(ctx, { spirit, econ, regions, camera }) : null;
 // ---- наблюдение за игрой ----
 // Модуль телеметрии сам считает время, простои, жесты и ошибки. Отсюда он берёт только снимок состояния игры.
@@ -517,6 +519,7 @@ function tick(dt) {
   econ.update(dt);
   if (spirit) spirit.update(dt);
   if (onboard) onboard.update(dt);
+  if (folkHud) folkHud.update(dt);   // 27.11 UI: числа раз в 0.5 с
   cult.update(dt, time, e);
   watch(dt);
   far.update(dt, time);
@@ -720,6 +723,7 @@ window.__dbg = { get dayT() { return dayT; }, stats, tele, version: VERSION, get
   get freeze() { return BENCH.nosim; }, set freeze(v) { BENCH.nosim = !!v; } };
 // ручки частокола для проверок: построить участок, включить ночь или день, посмотреть состояние
 window.__dbg.econ = econ.dbg;
+window.__dbg.folk = folkHud;   // 27.11 UI: плашка жителей (counts, refresh)
 window.__dbg.spot = (i) => { const u = water.U.uSpot.value[i]; return u ? [+u.x.toFixed(2), +u.y.toFixed(2), +u.z.toFixed(2)] : null; };   // П6 (тест руками 6): где бурление земли i (проверки)
 window.__dbg.spirit = spirit ? spirit.dbg : null; window.__dbg.SPIRIT_ON = SPIRIT_ON; window.__dbg.onboard = onboard; window.__dbg.loadDial = loadDial;   // П6: циферблат заставки (снимки)
 window.__dbg.siege = Object.assign(siege.dbg, { night: () => setPhase('night', false), day: () => setPhase('day', false), dusk: () => setPhase('dusk', false) });

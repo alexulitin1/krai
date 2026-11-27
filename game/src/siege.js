@@ -66,7 +66,9 @@ export function createSiege(ctx, { persist = true } = {}) {
   // тест руками 3, п. 12: у глухой стены востока и запада (WICKET_WALL) калитки нет - целая стена закрыта и днём
   // 27.11 поход ночью: закрытые ворота пропускают вернувшийся отряд, пока он рядом (defense-rules.js letIn) - как в Kingdom
   const raidRef = { D: null };   // состояние обороны (def.D) - ставится ниже, когда оборона создана
-  life.setFence({ R: RULES.ringR, plots: S.plots, gate: 0.3, open: (p) => p.state === 'broken' || (!S.shut && !(WICKET_WALL && p.wicket)) || (!!raidRef.D && !(WICKET_WALL && p.wicket) && raidLetIn(raidRef.D, p.i)),   // 27.11 ревью 8: глухую стену (без ворот) отряд не открывает
+  // 27.11 кольцо (SR.RING_SOLID): у ворот снаружи чудик - ворота закрыты и днём (правила его не пускают); считается раз в кадр
+  const held = S.plots.map(() => false);
+  life.setFence({ R: RULES.ringR, plots: S.plots, gate: 0.3, open: (p) => p.state === 'broken' || (!S.shut && !(WICKET_WALL && p.wicket) && !held[p.i]) || (!!raidRef.D && !(WICKET_WALL && p.wicket) && raidLetIn(raidRef.D, p.i)),   // 27.11 ревью 8: глухую стену (без ворот) отряд не открывает
     wall: SR.villagerWall, blind: (p) => WICKET_WALL && !!p.wicket });   // 27.11 ворота: стена для жителей - и на чинящемся участке (siege-rules.js GATE_SOLID); глухая - без проёма
 
   // ---- разметка: низкие колышки по дуге непостроенного участка, у ворот два колышка повыше с лоскутом ----
@@ -754,6 +756,7 @@ export function createSiege(ctx, { persist = true } = {}) {
     }
     def.stepRules(dt);
     SR.step(S, dt, env);
+    if (SR.RING_SOLID) for (const p of S.plots) held[p.i] = SR.besieged(S, p.i);   // 27.11 кольцо: ворота с чудиком у входа закрыты
     for (const ev of S.events) onEvent(ev);
     S.events.length = 0;
     if (S.lost && !lostShown) { lostShown = true; if (S.lostBy !== 'spirit') showLose(); }   // дух уничтожен - свой экран (spirit.js)
@@ -783,7 +786,7 @@ export function createSiege(ctx, { persist = true } = {}) {
       const k = p.state === 'building' && !p.repair ? p.t / p.need : p.state === 'none' ? 0 : 1, e = smooth(0, 1, k);
       if (Math.abs(e - w.k) > 1e-4) { w.k = e; w.group.position.y = -0.95 * (1 - e); }
       if (p.state === 'building' && p.t > 0 && Math.random() < dt * 4) fx.smoke(gate[p.i].x + (Math.random() - 0.5) * 1.6, height(gate[p.i].x, gate[p.i].z), gate[p.i].z + (Math.random() - 0.5) * 1.6, 0.3);
-      const want = (p.state === 'built' || (p.state === 'building' && p.repair)) && S.shut ? 0 : 0.85;
+      const want = (p.state === 'built' || (p.state === 'building' && p.repair)) && (S.shut || held[p.i]) ? 0 : 0.85;   // 27.11 кольцо: и днём, пока у ворот чудик
       w.open = lerp(w.open, want, 1 - Math.exp(-dt * (p.state === 'broken' ? 9 : 2.5)));
       w.jolt = Math.max(0, w.jolt - dt * 4);
       if (WALL_FOLLOW && (w.followT -= dt) <= 0) { w.followT = 0.5; wallFollow(p, w); }   // В3: колья стоят на земле, даже если она поднялась позже
@@ -793,7 +796,8 @@ export function createSiege(ctx, { persist = true } = {}) {
       else { const gs = 1 + 0.14 * (Math.max(1, p.level) - 1); if (w.gate.scale.y !== gs) w.gate.scale.set(1, gs, 1 + 0.5 * (gs - 1)); }   // ворота выше уровнем - выше и толще
       // сломанные ворота (пункт 20) не распахнуты, а повалены: створки падают внутрь, в проёме обломки.
       // Пока их строят заново - встают по ходу работы
-      const fallTo = p.state === 'broken' ? 1 : p.state === 'building' && p.repair ? 1 - p.t / p.need : 0;
+      // 27.11 кольцо: ночью чинящиеся ворота стоят закрытыми (правила: их колотят, как целые) - не лежат, пока их бьют
+      const fallTo = p.state === 'broken' ? 1 : p.state === 'building' && p.repair ? (SR.RING_SOLID && S.shut ? 0 : 1 - p.t / p.need) : 0;
       w.fall += (fallTo - w.fall) * (1 - Math.exp(-dt * (fallTo > w.fall ? 7 : 3)));
       const down = w.fall > 0.02;
       w.gate.userData.setOpen(down ? 0.05 : Math.max(0, Math.min(1.2, w.open + (p.dmg > 0 && p.state === 'built' && S.shut ? 0.03 * Math.sin(time * 23) * w.jolt : 0))));
@@ -930,7 +934,13 @@ export function createSiege(ctx, { persist = true } = {}) {
   function onEvent(ev) {
     if (ev.type === 'built') { save(); const g = gate[ev.plot]; audio.at('build', g.x, g.z); }
     else if (ev.type === 'stolen') { const y = Math.max(height(ev.x, ev.z), 0) + 0.8; for (let i = 0; i < 8; i++) fx.spark(ev.x, y, ev.z, 3.4, 2.6, 0.9); }
-    else if (ev.type === 'broken') { const g = gate[ev.plot], y = height(g.x, g.z); for (let i = 0; i < 6; i++) fx.smoke(g.x, y + 0.2, g.z, 0.35); for (let i = 0; i < 14; i++) fx.spark(g.x, y + 0.5, g.z, 2.2, 1.4, 0.6); audio.at('whoosh', g.x, g.z); save(); }
+    else if (ev.type === 'broken') { const g = gate[ev.plot], y = height(g.x, g.z); for (let i = 0; i < 6; i++) fx.smoke(g.x, y + 0.2, g.z, 0.35); for (let i = 0; i < 14; i++) fx.spark(g.x, y + 0.5, g.z, 2.2, 1.4, 0.6); audio.at('whoosh', g.x, g.z); save();
+      // 27.11 кольцо: пролом видно и словами - игрок не всегда смотрит на ворота, когда их ломают
+      if (SR.RING_SOLID && ctx.econ && ctx.econ.toast) ctx.econ.toast('Ворота сломаны: ' + sideLabel(ev.plot) + ' - чудики идут в деревню', 4.5); }
+    // 27.11 кольцо: ворота на починке сломали снова - работа плотников пропала (утром их заказывают заново, rebuildBroken)
+    else if (ev.type === 'repairLost') { const es = ES(); if (es) E.cancelWork(es, workKey(ev.plot)); }
+    // 27.11 кольцо: вошли через участок, который ещё строится (законная дыра, но игрок мог считать стену готовой)
+    else if (ev.type === 'breach' && ev.why === 'open' && SR.RING_SOLID) { const p = S.plots[ev.plot]; if (p && p.state === 'building' && ctx.econ && ctx.econ.toast) ctx.econ.toast('Чудики вошли там, где частокол ещё строится: ' + sideLabel(ev.plot), 4.5); }
     else if (ev.type === 'shot') { const b = bodies.get(ev.id); if (b) { b.flash = 1; b.jolt = 0.2; } const w = S.walkers.find((q) => q.id === ev.id); if (w && w.state !== 'dead') audio.at('chudikHurt', w.x, w.z); }   // попадание: вздрогнул, не останавливаясь
     // звуки чудиков (тест руками 2, п. 19): замах - рык, удар по воротам - атака, смерть
     else if (ev.type === 'state') { const w = S.walkers.find((q) => q.id === ev.id); if (w) { if (ev.state === 'hit') audio.at('chudikGrowl', w.x, w.z); else if (ev.state === 'bang') audio.at('chudikAttack', w.x, w.z); else if (ev.state === 'dead' || ev.state === 'burn') audio.at('chudikDeath', w.x, w.z); } }

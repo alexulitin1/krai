@@ -16,6 +16,7 @@
 //   archer  - (тест руками 3, п. 14) куплен первый лук или нанят первый лучник: стрелка над лучником (или над стойкой
 //             лука), "Лучник: днём охотится, ночью защищает", 7 с. Вне очереди: показывается сразу, даже если шаги выше
 //             ещё не сделаны (prio); ночная "Вернись за стены" главнее.
+//   tribute - (27.11 UI) у постройки добычи накопилась дань: круг у склада, "Дань готова - подойди, заберёшь"; последний шаг.
 // На телефоне (mobile-input.js touchDevice) вместо пробела - касание.
 import * as THREE from 'three';
 import * as E from './econ-rules.js';
@@ -36,6 +37,12 @@ export const ONB_HIRE = 3, ONB_BOWS = 2;   // П1: бродяг у палатк�
 // Тест руками 7, П1: в онбординге второй молот не продаётся, пока не куплены 2 лука - стойка молота пишет "сначала 2 лука",
 // кружков оплаты нет (spirit.js places: dbg.rackLock). После шага "2 лука" (или после первой ночи) - как обычно. false - как было
 const HAMMER_LOCK = true;
+const TRIB_STEP = true;   // 27.11 UI: шаг "дань" (см. STEPS)
+// 27.11 UI (правка Лёши 18:16: "стрелки над зелёными кружками сделать пониже"): над зелёным кругом стрелка ниже и мельче -
+// острие на 0.7 над землёй (было 1.5), стрелка 0.75 от прежней, качается на 0.1 (было 0.18): верх стрелки (около 1.27) ниже
+// кружков оплаты и значка покупки (spirit.js: от 1.15 над землёй + 24 px вверх). Надпись - над стрелкой; если на экране
+// кружки оплаты того же места - над ними. Шаги без круга (над домом, над лучником - at.y) - как было. LOW_ARROW = false - как было
+const LOW_ARROW = true, ARROW_Y = 0.7, ARROW_S = 0.75, ARROW_BOB = 0.1;
 
 export function createOnboard(ctx, { spirit, econ, regions, camera }) {
   const ES = econ.state, sd = spirit.dbg, touch = touchDevice();
@@ -55,6 +62,7 @@ export function createOnboard(ctx, { spirit, econ, regions, camera }) {
     smithyNear: 'Лачуга лучника - там купишь лук',
     bows: (n) => 'Купи 2 лука: ' + hold + ' (' + n + '/2)',   // П1 (тест руками 6): на старте два лучника
     bowsNear: (n) => 'Лук - лучник: охота и оборона (' + n + '/2)',
+    tribute: 'Дань готова - подойди, заберёшь',   // 27.11 UI: шаг "дань" (spirit.js TRIBUTE_HINT)
   };
   let done = {}; try { done = JSON.parse(localStorage.getItem(ONB_KEY) || '{}') || {}; } catch (err) { done = {}; }
   let wiped = false;   // П3 (тест руками 5): "Начать заново" стёр шаги - до перезагрузки страницы больше не пишем (иначе уже выполненные шаги записались бы снова)
@@ -77,6 +85,8 @@ export function createOnboard(ctx, { spirit, econ, regions, camera }) {
   // П1 (тест руками 6): сколько луков куплено - у жителей и на стойках; стойка лука у кузни (как spirit.js places: лук - левая)
   const bowsN = () => ES.people.filter((p) => p.kind === 'peasant' && p.tool === 'bow').length + ES.buildings.reduce((s, b) => s + (b.rack && b.rack.items ? b.rack.items.filter((t) => t === 'bow').length : 0), 0);
   const smithyRackAt = () => { const b = ES.buildings.find((q) => q.type === 'smithy' && q.state === 'done' && q.rackPos); if (!b) return null; const tools = E.rackTools(b), i = Math.max(0, tools.indexOf('bow')), o = tools.length > 1 ? (i - 0.5) * 0.9 : 0; return { x: b.rackPos.x + Math.cos(b.rot || 0) * o, z: b.rackPos.z - Math.sin(b.rot || 0) * o }; };
+  // 27.11 UI: ближний к духу склад постройки добычи с данью (spirit.js sources: ключ 'b' + id)
+  const tribAt = () => nearest((sd.sources ? sd.sources() : []).filter((q) => q.key[0] === 'b' && q.n > 0));
   const peasantsN = () => ES.people.filter((p) => p.kind === 'peasant').length;
   // П1 (тест руками 7): молотов куплено - у жителей (плотники) и на стойках плотницкой (в том числе уже оплаченные, но не взятые)
   const hammersN = () => ES.people.filter((p) => p.kind === 'peasant' && (p.tool === 'hammer' || p.role === 'carpenter')).length + ES.buildings.reduce((s, b) => s + (b.rack && b.rack.items ? b.rack.items.filter((t) => t === 'hammer').length : 0), 0);
@@ -109,6 +119,10 @@ export function createOnboard(ctx, { spirit, econ, regions, camera }) {
     { k: 'archer', ok: () => archerT > 7, avail: () => (!ONB6 || !!done.bows) && !!(archer() || bowRack()), prio: true,   // П1 (6): после двух луков, не поверх шага "купи 2 лука"
       at: () => { const p = archer(); if (p) { const f = fig(p); return { x: f.x, z: f.z, r: 0, noRing: true, y: 1.9 }; } const b = bowRack(); return b && b.rackPos && { x: b.rackPos.x, z: b.rackPos.z, r: 0, noRing: true, y: 1.6 }; },
       text: () => T.archer },
+    // 27.11 UI (отзыв игрока 27.11 17:59: "непонятно, как собирать дань"): у постройки добычи накопилась дань - круг у её склада
+    // и стрелка, "Дань готова - подойди, заберёшь"; выполнен, когда дух впервые забрал дань у постройки (spirit.js dbg.tribB).
+    // Последний в цепочке: номера прежних шагов не сдвигаются. TRIB_STEP = false - шага нет, как было
+    ...(TRIB_STEP ? [{ k: 'tribute', ok: () => (sd.tribB || 0) > 0, avail: () => ES.phase === 'day' && !!tribAt(), at: () => { const s = tribAt(); return s && { x: s.x, z: s.z, r: 0.7 }; }, text: () => T.tribute }] : []),
   ].filter((q) => q.k !== 'smithy5');   // П1 (6): шаг кузни теста руками 5 при ONB6 не нужен - кузня стоит раньше в цепочке
 
   // ---------------------------------------------------------------- картинка: зелёный круг, стрелка, надпись
@@ -124,6 +138,8 @@ export function createOnboard(ctx, { spirit, econ, regions, camera }) {
   css.textContent = `.onb{position:fixed;z-index:4;pointer-events:none;transform:translate(-50%,-100%);font:600 13px/1.2 system-ui,sans-serif;color:#10260f;background:rgba(190,255,180,.95);border-radius:999px;padding:6px 11px;white-space:nowrap;max-width:calc(100vw - 16px);overflow:hidden;text-overflow:ellipsis;box-shadow:0 1px 6px rgba(0,0,0,.45);transition:opacity .25s}
 .onb.edge{transform:translate(-50%,-50%)}.onb.urgent{background:rgba(255,214,150,.97);color:#2a1606}.onb i{font-style:normal;display:inline-block;margin-right:5px}`;
   document.head.appendChild(css);
+  const qs = (q) => (document.querySelector ? document.querySelector(q) : null), topEls = ['.hud.faith', '.hud.folk', '.hud.dial:not(.load-dial)', '.hud.bar'].map(qs);   // 27.11 UI: плашки вверху экрана
+  const slotsEl = qs('.hud.sp-hint');   // 27.11 UI: кружки оплаты духа (spirit.js hintEl)
   const label = document.createElement('div'); label.className = 'hud onb'; label.hidden = true; label.setAttribute('role', 'status'); document.body.appendChild(label);
   const _p = new THREE.Vector3();
   let cur = null, time = 0, shownK = '', holdT = 0, holdBowsT = 0;
@@ -144,7 +160,7 @@ export function createOnboard(ctx, { spirit, econ, regions, camera }) {
     if (!sd.born) { hide(); return; }
     if (ES.phase !== 'day') { if (!duskSeen) duskSeen = true; duskT += dt; }
     if (has('house', 'done')) houseT += dt; else houseT = -1;
-    const s = pickStep(); cur = s;
+    const s = pickStep(); cur = s; sd.onbStep = s ? s.k : null;   // 27.11 UI: spirit.js не дублирует подсказку дани, пока шаг "дань" на экране
     if (s && s.k === 'archer') archerT += dt;
     sd.bedsAll = !!s && (s.k === 'house' || s.k === 'houseInfo');   // шаг "дом": значки мест над всеми домами рядом
     const at = s && s.at(); if (!s || !at) { hide(); return; }
@@ -152,21 +168,27 @@ export function createOnboard(ctx, { spirit, econ, regions, camera }) {
     // круг на земле: светится зелёным, дышит
     if (!at.noRing && at.r > 0) { ring.visible = fill.visible = true; ring.position.set(at.x, y0 + 0.07, at.z); fill.position.copy(ring.position); ring.scale.setScalar(at.r); fill.scale.setScalar(at.r); const nk = ES.phase !== 'day' ? 0.4 : 1; ringMat.opacity = (0.55 + 0.35 * pulse) * nk; fillMat.opacity = (0.1 + 0.08 * pulse) * nk * nk; }   // ночью на тёмной земле свет сильнее - тише
     else { ring.visible = fill.visible = false; }   // ревью: у шага без круга круг прячется (раньше это было в комментарии)
-    arrow.visible = true; arrow.position.set(at.x, y0 + (at.y || 1.5) + 0.18 * Math.sin(time * 3.2), at.z); arrow.rotation.y = time * 1.6;
+    const low = LOW_ARROW && !at.y, ay = at.y || (low ? ARROW_Y : 1.5);   // 27.11 UI: стрелка над зелёным кругом - ниже
+    arrow.visible = true; arrow.scale.setScalar(low ? ARROW_S : 1); arrow.position.set(at.x, y0 + ay + (low ? ARROW_BOB : 0.18) * Math.sin(time * 3.2), at.z); arrow.rotation.y = time * 1.6;
     const text = s.text(at); if (label.dataset.t !== text) { label.dataset.t = text; label.innerHTML = '<i></i>' + text; }
     label.classList.toggle('urgent', !!s.urgent);
     // надпись над стрелкой; место вне кадра - у края экрана со стрелкой в его сторону
-    _p.set(at.x, y0 + (at.y || 1.5) + 0.75, at.z).project(camera);
+    _p.set(at.x, y0 + ay + 0.75, at.z).project(camera);
     const behind = _p.z > 1, off = behind || Math.abs(_p.x) > 0.94 || Math.abs(_p.y) > 0.94;
     let sx = (_p.x + 1) / 2 * innerWidth, sy = (1 - _p.y) / 2 * innerHeight;
     if (off) { let dx = behind ? -_p.x : _p.x, dy = behind ? _p.y : -_p.y; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l; const kx = (innerWidth / 2 - 90) / Math.max(1e-3, Math.abs(dx)), ky = (innerHeight / 2 - 70) / Math.max(1e-3, Math.abs(dy)), k = Math.min(kx, ky); sx = innerWidth / 2 + dx * k; sy = innerHeight / 2 + dy * k; label.firstChild.textContent = ARROWS[Math.round((Math.atan2(dy, dx) / (Math.PI / 4) + 8)) % 8]; }
     else label.firstChild.textContent = '';
     label.classList.toggle('edge', off); label.hidden = false; { const hw = label.offsetWidth / 2 + 8; sx = Math.min(innerWidth - hw, Math.max(hw, sx)); }   // не за край экрана (телефон 26.11)
+    // 27.11 UI: надпись не на плашки вверху (вера, жители, циферблат, меню) - сдвигаем ниже них; у края она по центру (edge)
+    { const hw = label.offsetWidth / 2, lh = label.offsetHeight || 26, up = off ? lh / 2 : lh;
+      for (const e of topEls) { if (!e || e.hidden) continue; const r = e.getBoundingClientRect(); if (r.width < 2 || r.bottom > innerHeight / 2) continue;
+        if (sx + hw > r.left - 4 && sx - hw < r.right + 4 && sy - up < r.bottom + 6) sy = r.bottom + 6 + up; } }
+    if (low && !off && slotsEl && !slotsEl.hidden) { const r = slotsEl.getBoundingClientRect(), hw = label.offsetWidth / 2; if (r.width > 0 && sx + hw > r.left && sx - hw < r.right && sy > r.top - 6) sy = r.top - 6; }   // 27.11 UI: надпись не на кружки оплаты и значок
     label.style.left = sx.toFixed(1) + 'px'; label.style.top = sy.toFixed(1) + 'px';
     if (shownK !== s.k) shownK = s.k;
   }
   const ARROWS = ['→', '↘', '↓', '↙', '←', '↖', '↑', '↗'];
-  function hide() { ring.visible = fill.visible = arrow.visible = false; label.hidden = true; cur = null; sd.bedsAll = false; }
+  function hide() { ring.visible = fill.visible = arrow.visible = false; label.hidden = true; cur = null; sd.bedsAll = false; sd.onbStep = null; }
   const active = () => !!cur;
   const finished = () => STEPS.every((s) => done[s.k]);
   // порядок шагов цепочки (для статистики: номер шага с 1 - ORDER.indexOf(k) + 1)

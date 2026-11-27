@@ -552,6 +552,120 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
   };
   ICON.nohome = '<path d="M4 11l8-6.5 8 6.5M6.5 9.5V19h11V9.5"/><path d="M3.5 3.5l17 17" stroke="#b8321e" stroke-width="2.6"/>';   // дом, перечёркнутый красным
   const TOOL_ICON = { bow: 'bow', spear: 'spear', hammer: 'hammer', saw: 'saw', net: 'net', scythe: 'scythe', sling: 'sling' };
+  // 27.11 UI: значок над кружками оплаты - что купится (отзыв игрока 27.11 17:59: "непонятно заранее, что построится в кругу").
+  // Значок в той же плашке, что кружки (hintEl): виден и пропадает вместе с ними. Постройка - крыша над знаком её дела
+  // (плотницкая - молот, лачуга лучника - лук, лесопилка - пила, рыбацкий навес - рыба), инструмент - сам инструмент,
+  // остальное - свой рисунок. SLOT_ICONS = false - как было: только кружки
+  const SLOT_ICONS = true;
+  const GLYPH = {
+    house: '<path d="M4 11l8-6.5 8 6.5M6.5 9.3V19.5h11V9.3"/><path d="M10.3 19.5V15h3.4v4.5"/>',
+    fish: '<path d="M3 12c3.2-4.2 8.4-5 12.3-1.8L20 7v10l-4.7-3.2C11.4 17 6.2 16.2 3 12z"/><path d="M7.6 11.2v.1"/>',
+    wheat: '<path d="M12 21.5V7"/><path d="M12 7.5C10 6.6 9.2 4.8 9.4 2.8c1.9.8 2.7 2.6 2.6 4.7zM12 7.5c2-.9 2.8-2.7 2.6-4.7-1.9.8-2.7 2.6-2.6 4.7z"/><path d="M12 12.5c-2.2-.6-3.6-2.2-4-4.4 2.2.4 3.6 2 4 4.4zM12 12.5c2.2-.6 3.6-2.2 4-4.4-2.2.4-3.6 2-4 4.4z"/><path d="M12 17.5c-2.2-.6-3.6-2.2-4-4.4 2.2.4 3.6 2 4 4.4zM12 17.5c2.2-.6 3.6-2.2 4-4.4-2.2.4-3.6 2-4 4.4z"/>',
+    mill: '<path d="M9.5 21.5l1.2-9h2.6l1.2 9z"/><path d="M12 10.5L5.5 4M12 10.5L18.5 4M12 10.5l6.5 6.5M12 10.5l-6.5 6.5"/>',
+    up: '<path d="M12 20.5V5"/><path d="M5.5 11.5L12 5l6.5 6.5"/>',
+    tower: '<path d="M7.5 21.5L9 10h6l1.5 11.5"/><path d="M6.5 10h11V4.5h-2.2v2h-2.2v-2h-2.2v2H8.7v-2H6.5z"/><path d="M12 14.5v3"/>',
+    rocks: '<path d="M2.5 20.5l2.8-6.3 4.4-2.7 4.6 1.6 3.4 3.6.8 3.8z"/><path d="M14 3.5l6.5 6.5M18.2 5.8l-5.6 5.6"/>',
+    boat: '<path d="M2.5 13.5h19l-3.2 6.5H5.7z"/><path d="M12 13.5V3.5l6 7.5h-6"/>',
+    person: '<circle cx="12" cy="7" r="3.3"/><path d="M5 21c0-4.1 3.1-7.2 7-7.2s7 3.1 7 7.2"/>',
+    deer: '<path d="M9.3 12.5C6.4 10.6 5.3 7.6 5.6 3.6M5.6 7.8L3.2 6.3M5.9 5.6l2.1-2.2M14.7 12.5c2.9-1.9 4-4.9 3.7-8.9M18.4 7.8l2.4-1.5M18.1 5.6L16 3.4"/><path d="M8.8 11.5h6.4l-1 5.4-2.2 3.6-2.2-3.6z"/>',
+    fence: '<path d="M5 21V8.5l1.75-3 1.75 3V21M10.25 21V8.5l1.75-3 1.75 3V21M15.5 21V8.5l1.75-3 1.75 3V21"/><path d="M3 12.5h18M3 17h18"/>',
+    sword: '<path d="M20.5 3.5l-.7 3.3-9.3 9.3-2.6-2.6 9.3-9.3z"/><path d="M6.2 11.8l6 6M9.2 14.8L4 20"/>',
+    land: '<path d="M2.5 18.5c2.2 0 2.2-1.6 4.7-1.6s2.5 1.6 4.8 1.6 2.5-1.6 4.8-1.6 2.5 1.6 4.7 1.6"/><path d="M12 14V4M7.8 8.2L12 4l4.2 4.2"/>',
+  };
+  const inRoof = (gl) => '<path d="M2.5 10L12 3.2 21.5 10"/><g transform="translate(5.6 9.6) scale(.53)" stroke-width="3.9">' + gl + '</g>';
+  const SLOT_ICON = {
+    house: GLYPH.house, carpentry: inRoof(ICON.hammer), smithy: inRoof(ICON.bow), sawmill: inRoof(ICON.saw), oakmill: inRoof(ICON.saw), fishery: inRoof(GLYPH.fish),
+    field: GLYPH.wheat, mill: GLYPH.mill, fieldup: GLYPH.mill, upgrade: GLYPH.up, stand: GLYPH.tower, clear: GLYPH.rocks, wreck: GLYPH.boat,
+    hammer: ICON.hammer, saw: ICON.saw, net: ICON.net, scythe: ICON.scythe, bow: ICON.bow, spear: ICON.spear, sling: ICON.sling,
+    hire: GLYPH.person, possess: GLYPH.deer, gate: GLYPH.fence, repair: GLYPH.fence, tower: GLYPH.tower, raid: GLYPH.sword, land: GLYPH.land,
+  };
+  const slotIcon = (pl) => (SLOT_ICONS && SLOT_ICON[pl.type] ? '<span class="sp-what" data-ico="' + pl.type + '"><svg viewBox="0 0 24 24" aria-hidden="true">' + SLOT_ICON[pl.type] + '</svg></span>' : '');
+  // 27.11 UI: дань (отзыв игрока 27.11 17:59: "непонятно, как собирать дань"). Как было: груз на поддоне у постройки, монеты в
+  // куче у костра, шары у алтаря; забирает дух, подойдя на takeR (1.5) - игроку это не видно. Теперь над каждым местом с данью
+  // (склад постройки добычи, куча у костра, алтарь) - пульсирующая монетка с числом очков (кошелёк полон - тусклая, без
+  // пульса), видна с 16 ед. от духа. Один раз за партию, когда дух в 4.5 ед. от склада с данью, - подсказка "Подойди -
+  // заберёшь дань" (память браузера, ключ TRIB_KEY; ?new и "Начать заново" стирают - main.js FRESH_KEYS); если шаг онбординга
+  // "дань" уже на экране (onboard.js кладёт dbg.onbStep), подсказку не дублируем. TRIBUTE_HINT = false - как было
+  const TRIBUTE_HINT = true, TRIB_KEY = 'island-hint-tribute', TRIB_R = 16, TRIB_TOAST_R = 4.5;
+  { const c3 = document.createElement('style');
+    c3.textContent = `.sp-what{display:flex;width:26px;height:26px;margin:0 auto 4px;border-radius:50%;background:rgba(255,236,190,.95);box-shadow:0 1px 4px rgba(0,0,0,.45),0 0 0 1.5px rgba(138,90,20,.75);align-items:center;justify-content:center}
+.sp-what svg{width:19px;height:19px;fill:none;stroke:#3a2410;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
+.sp-trib{position:fixed;z-index:3;pointer-events:none;transform:translate(-50%,-100%)}
+.sp-trib>span{display:flex;align-items:center;gap:3px;padding:3px 7px 3px 3px;border-radius:999px;background:rgba(40,26,12,.8);box-shadow:0 0 0 1px rgba(255,214,120,.6),0 0 12px rgba(255,190,70,.75);font:700 12px/1 system-ui,sans-serif;color:#ffe6a6;animation:sp-trib 1.1s ease-in-out infinite}
+.sp-trib i{width:15px;height:15px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff3c4,#f2b33d 60%,#b9791a);box-shadow:0 0 8px rgba(242,179,61,.9)}
+.sp-trib.full>span{animation:none;opacity:.6;box-shadow:0 0 0 1px rgba(255,214,120,.3)}
+@keyframes sp-trib{50%{transform:scale(1.15) translateY(-3px);box-shadow:0 0 0 1px rgba(255,214,120,.85),0 0 20px rgba(255,200,80,.95)}}
+@media (prefers-reduced-motion: reduce){.sp-trib>span{animation:none}}`;
+    document.head.appendChild(c3); }
+  const tribPool = Array.from({ length: 8 }, () => { const e = document.createElement('div'); e.className = 'hud sp-trib'; e.hidden = true; document.body.appendChild(e); return { e, t: '' }; });
+  let tribs = [], tribT = 0, tribSeen = false;
+  try { tribSeen = !!localStorage.getItem(TRIB_KEY); } catch (err) { /* нет памяти */ }
+  function tribList() {   // раз в 0.5 с: места с данью у духа
+    const out = [], add = (s, y) => { if (s.n > 0) { const d = hyp(s.x - sp.x, s.z - sp.z); if (d < TRIB_R) out.push({ s, key: s.key, x: s.x, z: s.z, y, d, b: s.key[0] === 'b' }); } };
+    for (const s of bsrc.values()) add(s, 1.25);
+    add(fireSrc, 0.8); add(totemSrc, 1.3);
+    return out.sort((a, b) => a.d - b.d).slice(0, tribPool.length);
+  }
+  function tribStep(dt, farCam) {
+    const live = TRIBUTE_HINT && born && sp.alive && !sp.out;
+    tribT -= dt; if (tribT <= 0) { tribT = 0.5; tribs = live ? tribList() : [];
+      // подсказка один раз: дух близко к складу с данью, но ещё не забирает
+      if (live && !tribSeen && P.room(sp) > 0) { const q = tribs.find((s) => s.b && s.d < TRIB_TOAST_R && s.d > SPIRIT.takeR);
+        if (q && dbg.onbStep !== 'tribute') { econ.toast('Подойди - заберёшь дань', 5); tribSeen = true; try { localStorage.setItem(TRIB_KEY, '1'); } catch (err) { /* нет памяти */ } } }
+      if (dbg.tribB > 0 && !tribSeen) { tribSeen = true; try { localStorage.setItem(TRIB_KEY, '1'); } catch (err) { /* нет памяти */ } } }   // уже забирал дань - не учим
+    const full = P.room(sp) <= 0;
+    tribPool.forEach((p, i) => {
+      const q = live && !farCam && tribs[i] && tribs[i].s.n > 0 ? tribs[i] : null, at = q ? screen(q.x, Math.max(height(q.x, q.z), 0) + q.y, q.z) : null;   // число - живое: дух забирает по очку
+      p.e.hidden = !at; if (!at) return;
+      const t = String(q.s.n); if (p.t !== t) { p.t = t; p.e.innerHTML = '<span><i></i>' + t + '</span>'; }
+      p.e.classList.toggle('full', full); p.e.style.left = at[0].toFixed(1) + 'px'; p.e.style.top = at[1].toFixed(1) + 'px';
+    });
+  }
+  // 27.11 UI (правка Лёши 18:16: "не убирать подсказки про то, как ходить, пока юзер не научится ходить"). Как было: после
+  // рождения духа тост "WASD - идти, Shift - бег, пробел - платить" (телефон - "Джойстик - идти, касание - платить") на 6 с,
+  // другой тост его сбивал. Теперь своя плашка внизу (над тостами), держится, пока игрок не научится, по частям:
+  // "идти" - пока не прошёл духом 6 ед. своим вводом (клавиши, джойстик; автопилот не в счёт), "бег" - пока не пробежал
+  // своим вводом (Shift, двойное нажатие, джойстик до края) 0.5 с, "платить" - пока первый раз не заплатил у места.
+  // Выученное помнит браузер (MOVE_KEY): это про игрока, а не про партию - ?new и "Начать заново" не стирают. Без таймера.
+  // MOVE_HINT_LEARN = false - как было: тост на 6 с
+  const MOVE_HINT_LEARN = true, MOVE_KEY = 'island-hint-move', MOVE_DIST = 6, MOVE_RUN_S = 0.5;
+  let learn = { walk: 0, run: 0, pay: 0, d: 0, rt: 0 };
+  try { Object.assign(learn, JSON.parse(localStorage.getItem(MOVE_KEY) || '{}') || {}); } catch (err) { /* нет памяти */ }
+  const learnSave = () => { try { localStorage.setItem(MOVE_KEY, JSON.stringify({ walk: learn.walk, run: learn.run, pay: learn.pay })); } catch (err) { /* нет памяти */ } };
+  function learnMove(d, ran, dt) {   // кадр хода своим вводом: d - пройдено, ran - бежал
+    if (!MOVE_HINT_LEARN) return;
+    if (!learn.walk) { learn.d += d; if (learn.d >= MOVE_DIST) { learn.walk = 1; learnSave(); } }
+    if (!learn.run && ran) { learn.rt += dt; if (learn.rt >= MOVE_RUN_S) { learn.run = 1; learnSave(); } }
+  }
+  function learnPay() { if (MOVE_HINT_LEARN && !learn.pay) { learn.pay = 1; learnSave(); } }
+  { const c4 = document.createElement('style');
+    c4.textContent = `.sp-move{left:50%;bottom:calc(var(--sb,16px) + 108px);transform:translateX(-50%);width:max-content;z-index:4;background:var(--panel,rgba(28,20,14,.8));border:1px solid var(--line,rgba(243,234,217,.18));border-radius:999px;padding:8px 14px;font-size:13px;color:var(--ink,#f3ead9);backdrop-filter:blur(10px);pointer-events:none;white-space:nowrap;max-width:calc(100% - 32px)}
+.sp-move b{font-weight:700;color:var(--accent,#f2b33d)}
+@media (orientation: portrait){.touch .sp-move{bottom:calc(var(--mi-top, 180px) + 60px);white-space:normal;text-align:center;border-radius:14px}}
+@media (orientation: landscape) and (max-height: 500px){.touch .sp-move{bottom:calc(var(--sb,16px) + 110px);left:calc(50% + 50px);max-width:calc(100% - 300px);white-space:normal;text-align:center;border-radius:14px}}`;
+    document.head.appendChild(c4); }
+  const moveEl = document.createElement('div'); moveEl.className = 'hud sp-move'; moveEl.hidden = true; moveEl.setAttribute('role', 'status'); document.body.appendChild(moveEl);
+  let moveTxt = '';
+  function moveHintStep(dt) {
+    // 27.11 ревью 9: не каждый кадр - раз в 0.2 с игры (два matchMedia и чтение размеров тоста и плашки заставляли
+    // пересчитывать раскладку страницы каждый кадр, пока виден тост)
+    moveAt -= dt; if (moveAt > 0) return; moveAt = 0.2;
+    const touch = touchDevice(), parts = [];
+    if (MOVE_HINT_LEARN && born && sp.alive && !sp.out) {
+      if (!learn.walk) parts.push(touch ? '<b>Джойстик</b> - идти' : '<b>WASD</b> - идти');
+      if (!learn.run) parts.push(touch ? 'до края - <b>бег</b>' : '<b>Shift</b> - бег');
+      if (!learn.pay) parts.push(touch ? '<b>держи палец</b> у места - платить' : '<b>держи пробел</b> у места - платить');
+    }
+    const t = parts.join(', ');
+    if (t !== moveTxt) { moveTxt = t; moveEl.innerHTML = t; moveEl.hidden = !t; }
+    // тост (econ.toast) в несколько строк дорастает до плашки - плашка встаёт над ним
+    let bt = '';
+    if (t && toastEl && !toastEl.hidden) { const r = toastEl.getBoundingClientRect(), m = moveEl.getBoundingClientRect(); if (!moveBt) moveBase = m.bottom;   // своё место (без сдвига) - иначе сдвиг качался бы
+      if (r.height > 0 && r.left < m.right && m.left < r.right && moveBase > r.top - 6) bt = (innerHeight - r.top + 8).toFixed(0) + 'px'; }
+    if (bt !== moveBt) { moveBt = bt; moveEl.style.bottom = bt; }
+  }
+  const toastEl = document.querySelector('.hud.eco-toast');   // econ.js создаёт его раньше духа
+  let moveBt = '', moveBase = 0, moveAt = 0;   // 27.11 ревью 9: moveAt - через сколько обновить плашку
   const icoPool = Array.from({ length: 10 }, () => { const e = document.createElement('div'); e.className = 'hud sp-ico'; e.hidden = true; document.body.appendChild(e); return { e, ico: '' }; });
   let icons = [];
   const BLD_ICONS = false;
@@ -610,7 +724,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
     const hp = pend ? pend.pl : cur;   // пункт 18: пока покупка ждёт показа - кружки этого места, все золотые
     if (hp && sp.alive && !sp.out && (pend || (cur.d <= cur.r && payable(cur.why))) && hp.cost > 0) {
       const have = Math.max(0, P.paid(sp, hp.key) - (inFly.get(hp.key) || 0));
-      html = '<span class="sp-slots">' + Array.from({ length: hp.cost }, (_, i) => '<i class="' + (i < have ? 'on' : '') + '"></i>').join('') + '</span>';
+      html = slotIcon(hp) + '<span class="sp-slots">' + Array.from({ length: hp.cost }, (_, i) => '<i class="' + (i < have ? 'on' : '') + '"></i>').join('') + '</span>';   // 27.11 UI: значок покупки над кружками (SLOT_ICONS)
     }
     // П1 (тест руками 7): запертая онбордингом стойка (второй молот до двух луков) - вместо кружков короткая надпись над стойкой
     else if (cur && !pend && sp.alive && !sp.out && LOCK_TEXT[cur.why] && cur.d <= cur.r + 0.5) { html = LOCK_TEXT[cur.why]; cls = 'off'; }
@@ -619,6 +733,8 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
     const farCam = camera.position.distanceTo(controls.target) > 46;
     const at = html && !farCam ? screen(hp.x, Math.max(height(hp.x, hp.z), 0) + 1.15, hp.z) : null;   // над цифрой кошелька (CSS: на 24 px выше)
     iconsStep(farCam);
+    tribStep(dt, farCam);   // 27.11 UI: монетки над данью (TRIBUTE_HINT)
+    moveHintStep(dt);   // 27.11 UI: подсказка управления, пока не выучено (MOVE_HINT_LEARN)
     hintEl.hidden = !at; if (at) { hintEl.style.left = at[0].toFixed(1) + 'px'; hintEl.style.top = at[1].toFixed(1) + 'px'; }
     // цифра над духом: при наборе и трате, у места, на бегу (полоса выносливости) и ночью
     shown = Math.max(0, shown - dt);
@@ -737,7 +853,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
     // материя вытекает из истукана: огоньки с верха истукана летят к месту сгустка
     const top = Math.max(height(T0.x, T0.z), 0) + 1.5;
     for (let i = 0; i < 3; i++) if (Math.random() < dt * 30) { const k = Math.random(); fx.glow.emit({ x: T0.x + (sp.x - T0.x) * k, y: top + (Math.max(height(sp.x, sp.z), 0) + 0.4 - top) * k, z: T0.z + (sp.z - T0.z) * k, vx: (sp.x - T0.x) * 0.8, vy: -0.3, vz: (sp.z - T0.z) * 0.8, life: 0.5 + Math.random() * 0.4, s0: 0.12, s1: 0.02, a: 0.9, r: 1.4, g: 2, b: 2.8, drag: 1, fadeIn: 0.05 }); }
-    if (birthT >= BIRTH.formS) { born = true; F.n += startN; shown = 4; for (let i = 0; i < 30; i++) fx.spark(sp.x, Math.max(height(sp.x, sp.z), 0) + 0.4, sp.z, 1.6, 2.2, 3); econ.toast(touchDevice() ? 'Джойстик - идти, касание - платить' : 'WASD - идти, Shift - бег, пробел - платить', 6); }   // онбординг (пункт 12): коротко; было - вся раскладка на 9 с
+    if (birthT >= BIRTH.formS) { born = true; F.n += startN; shown = 4; for (let i = 0; i < 30; i++) fx.spark(sp.x, Math.max(height(sp.x, sp.z), 0) + 0.4, sp.z, 1.6, 2.2, 3); if (!MOVE_HINT_LEARN) econ.toast(touchDevice() ? 'Джойстик - идти, касание - платить' : 'WASD - идти, Shift - бег, пробел - платить', 6); }   /* 27.11 UI: вместо тоста - плашка до выучивания (moveHintStep) */   // онбординг (пункт 12): коротко; было - вся раскладка на 9 с
   }
   function update(dt) {
     time += dt;
@@ -757,9 +873,11 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
     const night = ES.phase !== 'day'; if (wasNight && !night && sp.out) { const ps = life.praySpot; P.relight(sp, ps.x + 0.6, ps.z + 0.6); econ.toast('Дух снова горит - у тотема, с пустым кошельком', 4); } wasNight = night;
     if (sp.alive && !sp.out) {
       let dir = inputDir(), run = shift || dblRun || pad.run;
+      const ownIn = !!dir, lx0 = sp.x, lz0 = sp.z;   // 27.11 UI: ход своим вводом (не автопилот) - для подсказки управления
       if (!dir && seek.on) { const dx = seek.x - sp.x, dz = seek.z - sp.z, d = hyp(dx, dz); if (d > seek.r) { dir = [dx, dz]; run = seek.run; } }
       const moved = P.move(sp, dir ? dir[0] : 0, dir ? dir[1] : 0, run, dt, can, RS());   // RS: в олене Древа - его шаг, бег, выносливость
       if (moved) face = Math.atan2(sp.vx, sp.vz);
+      if (ownIn) learnMove(hyp(sp.x - lx0, sp.z - lz0), run && sp.running, dt);   // 27.11 UI: MOVE_HINT_LEARN
       // дань и очки на земле
       // Ж4 (тест руками 6, правка исполнителя Ж, решение Лёши 09:24): охотник с сумкой ходит в обход - источник идёт за его
       // фигуркой каждый кадр (раньше место бралось раз в 0.5 с, и дух в takeR от идущего охотника промахивался)
@@ -767,7 +885,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
       for (const got of P.collect(sp, sources(), dt)) {
         if (got.key === 'totem') { F.n--; life.collect(F.ripe - 1); totemSrc.n = F.ripe; }
         else if (got.key[0] === 'h') { const s = hunters.get(+got.key.slice(1)); if (s) s.p.bag = s.n; }
-        else if (got.key[0] === 'b') { const s = bsrc.get(+got.key.slice(1)); if (s) s.b.store = Math.min(6, Math.ceil(s.n / s.value)); }
+        else if (got.key[0] === 'b') { const s = bsrc.get(+got.key.slice(1)); if (s) s.b.store = Math.min(6, Math.ceil(s.n / s.value)); dbg.tribB++; /* 27.11 UI: дань у постройки забрана - шаг онбординга "дань" */ }
         flyCoin(got, () => sp, 0.3, 0.15, 0.6, coinSound); shown = 2.5; dbg.took++;
       }
       for (const gi of P.pickGround(sp, SG.ground, time, SPIRIT, groundValue)) { flyCoin(gi, () => sp, 0.25, 0.05, 0.6, coinSound); shown = 2.5; dbg.picked++; }
@@ -787,7 +905,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
       const plc = can2 && !(sp.press && sp.press.bought) ? { key: cur.key, need: cur.cost } : null;
       if (cur && P.paid(sp, cur.key) > 0 || plc) slotAt.set(cur.key, { x: cur.x, z: cur.z, r: cur.r });
       for (const a of P.pressStep(sp, dt, plc)) {
-        if (a === 'paid' || a === 'done') { const k = cur.key; inFly.set(k, (inFly.get(k) || 0) + 1); flyCoin(sp, { x: cur.x, z: cur.z }, 0.3, 0.6, 1.2, () => inFly.set(k, Math.max(0, (inFly.get(k) || 1) - 1))); audio.at('tink', cur.x, cur.z, 0.6); shown = 2.5; payPulse = 1; }
+        if (a === 'paid' || a === 'done') { const k = cur.key; inFly.set(k, (inFly.get(k) || 0) + 1); flyCoin(sp, { x: cur.x, z: cur.z }, 0.3, 0.6, 1.2, () => inFly.set(k, Math.max(0, (inFly.get(k) || 1) - 1))); audio.at('tink', cur.x, cur.z, 0.6); shown = 2.5; payPulse = 1; learnPay(); /* 27.11 UI: MOVE_HINT_LEARN */ }
         if (a === 'done') { if (PAY_SHOW) { if (pend) { const o = pend.pl; pend = null; buyNow(o); } pend = { pl: cur, t: PAY_PAUSE }; } else buyNow(cur); if (sp.press) sp.press.bought = true; }
         if (a === 'empty') econ.toast(TOTEM_FAITH ? 'Нет веры: собери дань у построек и шары у тотема' : ALTAR_ON ? 'Нет веры: собери дань у построек и у алтаря' : 'Нет веры: собери дань у построек', 2);   // Ж8: шаров у тотема нет (life.js TOTEM_FAITH)
       }
@@ -851,7 +969,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
 
   // ---------------------------------------------------------------- ручки (window.__dbg.spirit) для бота и снимков
   const dbg = {
-    sp, SPIRIT, freeCam: false, get tris() { return tris; }, bought: [], drops: 0, fellBack: 0, noHome: 0, bedsAll: false, beds: () => bedPool.filter((p) => !p.e.hidden).map((p) => p.t), hits: 0, took: 0, picked: 0, lost: 0, outs: 0, deadAt: null,
+    sp, SPIRIT, freeCam: false, get tris() { return tris; }, bought: [], drops: 0, fellBack: 0, noHome: 0, bedsAll: false, beds: () => bedPool.filter((p) => !p.e.hidden).map((p) => p.t), tribB: 0, onbStep: null, learn: () => ({ ...learn }), moveHint: () => (moveEl.hidden ? '' : moveEl.textContent), tribs: () => tribPool.filter((p) => !p.e.hidden).map((p) => +p.t), slotIcon: () => { const e = hintEl.hidden ? null : hintEl.querySelector('.sp-what'); return e ? e.dataset.ico : null; },   /* 27.11 UI: дань забрана у построек (раз), шаг онбординга, монетки над данью, значок над кружками */ hits: 0, took: 0, picked: 0, lost: 0, outs: 0, deadAt: null,
     seek: (x, z, r = 0.2, run = false) => { Object.assign(seek, { on: true, x, z, r, run }); },
     stop: () => { seek.on = false; },
     hold: (v) => { if (v) P.pressDown(sp); else release(); },

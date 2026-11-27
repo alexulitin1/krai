@@ -15,7 +15,7 @@
 // - мир (env) - экономика дня: что можно украсть и где (econ-rules.js nightTargets / nightTake / nightHit / canDouse).
 //   Правила о жителях и постройках ничего не знают: только точки, вид добычи и "получилось ли взять".
 // Всё время - в секундах игры: шаг step(S, dt, env) двигает ночь (и утро после неё) на dt.
-import { LAY } from './layout.js';   // только числа раскладки, без three.js: правила по-прежнему проверяются на голом node
+import { LAY, WICKET_WALL } from './layout.js';   // только числа раскладки, без three.js: правила по-прежнему проверяются на голом node; 27.11 кольцо: WICKET_WALL - глухая стена без проёма
 
 // Все числа из спецификации в одном месте. Метка [проба] в спецификации значит: меняй здесь свободно.
 export const RULES = {
@@ -287,6 +287,30 @@ export const isWicket = (S, i) => !!S.around && S.around[i] >= 0;
 export const GATE_SOLID = true;
 export const villagerWall = (p) => !!p && !!p.land && (p.state === 'built' || p.state === 'broken' || (GATE_SOLID && p.state === 'building' && !!p.repair));
 export const villagerGateOpen = (S, p, blind = false) => p.state === 'broken' || (!S.shut && !(blind && p.wicket));
+// 27.11 кольцо (отзыв 18:00 "стену построил, ворота закрылись, но черти как-то внутрь проникли"; tools/breach-check.mjs).
+// Пути внутрь без пролома, которые были:
+// 1) рассвет: S.shut снимается, и колотящие у целых ворот (и все, кто подходит днём) входили в открытые ворота;
+// 2) ворота на починке (building + repair): стены стоят, ворота встают и ночью закрыты (для жителей - GATE_SOLID), а для
+//    чудика участок был дырой целиком - шли и в ворота, и сквозь стоящий частокол (погоня, возврат на дорогу, приманка);
+// 3) глухая стена (WICKET_WALL) днём имела для чудика "проём калитки" 0.5 - калитки нет, стена сплошная;
+// 4) отброс тараном и вспышкой (sacred.js, ramFx) двигает чудика между шагами без проверки стены: хорда отброса у кольца;
+// 5) глухую стену, достроенную ночью, колотили чудики с прямой дороги (вышли, пока её не было) и проламывали её - проём
+//    без видимой дыры; 6) удар по жителю через стену (житель зашёл за частокол за время замаха).
+// RING_SOLID: ворота, которые стоят (целые или на починке), для чудика снаружи закрыты всегда - днём он не входит, а уходит
+// (чешет голову и домой); стена на починке - стена; глухая стена - без проёма; перенос между шагами сквозь стену откатывается;
+// у достроенной глухой стены чудик идёт в обход к воротам; удар через стену мимо. Наружу - как было (ночью закрыто).
+// false - как было
+export const RING_SOLID = true;
+// ворота участка стоят: целые или встают на починке (ночью закрыты, их колотят и ломают снова)
+export const standing = (p) => !!p && (p.state === 'built' || (RING_SOLID && p.state === 'building' && !!p.repair));
+const blindWall = (p) => !!p && !!p.wicket && WICKET_WALL;
+// 27.11 кольцо: у ворот i снаружи стоит чудик (колотит, подходит, чешет голову) - ворота закрыты и днём (siege.js картинка
+// и забор жителей), иначе чудик стоит перед распахнутыми воротами и не входит. r - насколько близко к воротам
+export function besieged(S, i, r = 1.6) {
+  const p = S.plots[i]; if (!p || !standing(p)) return false;
+  const gx = Math.cos(p.angle) * RULES.ringR, gz = Math.sin(p.angle) * RULES.ringR;
+  return S.walkers.some((w) => !w.passed && ['in', 'bang', 'scratch', 'grab', 'hit', 'cheer'].includes(w.state) && sideW(S, w) === i && Math.hypot(w.x - gx, w.z - gz) < r);
+}
 // gate - полуширина проёма ворот для жителей (life.js: 0.3); pass(p) - крючок: этот житель проходит закрытые ворота участка p
 export function villagerBlocks(S, x0, z0, x1, z1, { R = RULES.ringR, gate = 0.3, blind = false, pass = null } = {}) {
   const dx = x1 - x0, dz = z1 - z0, A = dx * dx + dz * dz, B = 2 * (x0 * dx + z0 * dz), C = x0 * x0 + z0 * z0 - R * R, D = B * B - 4 * A * C;
@@ -532,12 +556,20 @@ export function step(S, dt, env = {}, R = RULES) {
   } else if (S.dawnT >= 0) S.dawnT += dt;
   const list = env.targets ? env.targets() : [];
   if (R.lure) lureStep(S, R);
+  // 27.11 кольцо: чудика сдвинули между шагами (отброс тараном и вспышкой - sacred.js ramFx) сквозь стену или закрытые ворота -
+  // назад, где стоял в конце прошлого шага (у стены и остановится)
+  if (RING_SOLID) for (const w of S.walkers) {
+    if (w.lx === undefined || (w.lx === w.x && w.lz === w.z) || w.state === 'gone') continue;
+    if (ringBlocks(S, w.lx, w.lz, w.x, w.z, R)) { w.x = w.lx; w.z = w.lz; S.events.push({ type: 'wall', id: w.id, moved: true }); }
+  }
   const bangers = new Map();
   for (const w of S.walkers) walk(S, w, dt, list, env, R, bangers);
+  if (RING_SOLID) for (const w of S.walkers) { w.lx = w.x; w.lz = w.z; }   // 27.11 кольцо: где стоял в конце шага
   // ворота: каждый колотящий снимает dt прочности; сломанные распахнуты, их сторона пробита
   for (const [i, n] of bangers) {
     const p = S.plots[i]; p.dmg += n * dt;
-    if (p.dmg >= gateHP(p, R) && p.state === 'built') {
+    if (p.dmg >= gateHP(p, R) && (p.state === 'built' || (RING_SOLID && standing(p)))) {   // 27.11 кольцо: ворота на починке тоже ломаются (починка пропала)
+      if (p.state === 'building') { S.events.push({ type: 'repairLost', plot: i }); p.repair = false; p.t = 0; }
       p.state = 'broken'; p.level = Math.max(1, p.level); S.events.push({ type: 'broken', plot: i });
       breach(S, i, 'broken');
       for (const w of S.walkers) if (sideW(S, w) === i && w.state === 'bang') { setState(S, w, 'in'); w.passed = true; }
@@ -573,6 +605,17 @@ function lureMove(S, w, dt, R) {
   if (w.chasing) { w.chasing = false; w.speed = R.speed; }
   w.tgt = { kind: 'ground', key: 'ground:' + g.id, gid: g.id, x: g.x, z: g.z, r: 0.35 }; w.retT = R.retargetS;
   if (moveTo(w, g.x, g.z, 0.35, dt)) setState(S, w, 'grab');
+  return true;
+}
+// 27.11 кольцо: обход для чудика с прямой дороги к достроенной глухой стене - маршрут на сейчас (env.routes: уже в обход),
+// встаёт на него в ближайшей точке до ворот. true - встал
+function reroute(S, w, env, R) {
+  if (!env.routes) return false;
+  const rt = env.routes(w.lane, !w.sea);
+  if (!rt || rt === w.route || !(rt.side >= 0) || rt.side === sideW(S, w) || rt.ring < 0) return false;
+  const pr = project(rt, w.x, w.z, 0, rt.ring - R.gateGap); if (!pr || pr.off > 1.0) return false;
+  w.route = rt; w.side = rt.side; w.d = pr.d; w.tgt = null; w.retT = 0; w.free = false; place(w);
+  S.events.push({ type: 'reroute', id: w.id, side: rt.side });
   return true;
 }
 function breach(S, i, why) { if (S.breach[i]) return; S.breach[i] = true; S.events.push({ type: 'breach', plot: i, why }); }
@@ -627,7 +670,8 @@ function walkStep(S, w, dt, list, env, R, bangers) {
     // костёр: тушит, если обнесено всё (правило 44)
     if (t && t.kind === 'fire') { if (env.canDouse && env.canDouse() && !S.lost) { S.lost = true; S.events.push({ type: 'lost', id: w.id }); w.noReturn = true; setState(S, w, 'cheer'); } else setState(S, w, 'in'); return; }
     // житель: удар достаёт, только если он ещё рядом (убежал за время замаха - мимо)
-    const ok = t && stillThere(S, t, list) && (t.kind !== 'person' || Math.hypot(t.x - w.x, t.z - w.z) < (w.passed ? 1.0 : R.reachR + 0.3));
+    const ok = t && stillThere(S, t, list) && (t.kind !== 'person' || Math.hypot(t.x - w.x, t.z - w.z) < (w.passed ? 1.0 : R.reachR + 0.3))
+      && !(RING_SOLID && t.kind === 'person' && ringBlocks(S, w.x, w.z, t.x, t.z, R));   // 27.11 кольцо: житель ушёл за стену за время замаха - мимо
     // Б5: копьё держит knock.spear ударов - удар засчитан, инструмент ещё в руках
     if (ok && t.kind === 'person' && t.toolKind && R.knock && (R.knock[t.toolKind] || 1) > 1) {
       S.knocks = S.knocks || {}; const n = (S.knocks[t.p] || 0) + 1;
@@ -675,7 +719,13 @@ function walkStep(S, w, dt, list, env, R, bangers) {
     }
     if (w.d >= stop - 1e-6) {
       const side = sideW(S, w), p = S.plots[side];
-      if (p && p.state === 'built' && S.shut) { setState(S, w, 'bang'); if (!w.banged) { w.banged = true; S.held++; S.events.push({ type: 'bang', id: w.id, plot: side }); } return; }
+      // 27.11 кольцо: глухую стену достроили, пока чудик шёл прямой дорогой (вышел, когда её не было) - в обход к воротам, как те,
+      // кто вышел после (siege.js routeOf); без маршрутов (проверки) - как было
+      if (RING_SOLID && blindWall(p) && standing(p) && reroute(S, w, env, R)) return;
+      const closed = RING_SOLID ? standing(p) : p && p.state === 'built';
+      if (closed && S.shut) { setState(S, w, 'bang'); if (!w.banged) { w.banged = true; S.held++; S.events.push({ type: 'bang', id: w.id, plot: side }); } return; }
+      // 27.11 кольцо: день (рассвет без сгорания) - ворота стоят, внутрь не пускают: чешет голову и уходит пустым
+      if (closed) { w.noReturn = true; setState(S, w, 'scratch'); S.events.push({ type: 'gateHeld', id: w.id, plot: side }); return; }
       // ворот нет, строятся или сломаны: проходит - сторона пробита (правило 37, решение 17:55)
       w.passed = true; if (p) breach(S, side, p.state === 'broken' ? 'broken' : 'open');
       w.d = Math.min(w.route.len, w.route.ring + 0.05); place(w);
@@ -698,12 +748,21 @@ function walkStep(S, w, dt, list, env, R, bangers) {
 export function ringBlocks(S, x0, z0, x1, z1, R = RULES) {
   const dx = x1 - x0, dz = z1 - z0, A = dx * dx + dz * dz, B = 2 * (x0 * dx + z0 * dz), C = x0 * x0 + z0 * z0 - R.ringR * R.ringR, D = B * B - 4 * A * C;
   if (A < 1e-12 || D <= 0) return false;
-  const q = Math.sqrt(D);
-  for (const t of [(-B - q) / (2 * A), (-B + q) / (2 * A)]) {
+  const q = Math.sqrt(D), t0 = (-B - q) / (2 * A);
+  for (const t of [t0, (-B + q) / (2 * A)]) {
     if (t < 0 || t > 1) continue;
     const a = wrap(Math.atan2(z0 + dz * t, x0 + dx * t));
     for (const p of S.plots) {
       if (wrap(a - p.a0) >= p.a1 - p.a0) continue;
+      // 27.11 кольцо (RING_SOLID): стена - и на починке; глухая - без проёма; стоящие ворота внутрь закрыты всегда (t0 - вход
+      // в круг), наружу - ночью, как было; сломанные - проём
+      if (RING_SOLID) {
+        if (!p.land || !(p.state === 'built' || p.state === 'broken' || standing(p))) break;   // не построен или строится впервые - дыра
+        const d = Math.abs(Math.atan2(Math.sin(a - p.angle), Math.cos(a - p.angle))) * R.ringR;
+        if (d > 0.5 || (blindWall(p) && p.state !== 'broken')) return true;
+        if (p.state !== 'broken' && (t === t0 || S.shut)) return true;
+        break;
+      }
       if (!p.land || (p.state !== 'built' && p.state !== 'broken')) break;
       const d = Math.abs(Math.atan2(Math.sin(a - p.angle), Math.cos(a - p.angle))) * R.ringR;
       if (d > 0.5 || (p.state === 'built' && S.shut)) return true;   // вне проёма или ворота закрыты
