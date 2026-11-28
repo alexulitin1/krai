@@ -226,7 +226,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
   function boomFrame(dt) {
     if (!BOOM) return;
     const inDeer = !!(sacred && sacred.ridden());
-    for (const ev of P.boomStep(sp, dt, SG.walkers, boomHit, SPIRIT, !inDeer)) {
+    for (const ev of P.boomStep(sp, dt, SG.walkers, boomHit, SPIRIT, true)) {
       if (ev.type === 'throw') { bRel = 0; boomStat.thrown++; }
       else if (ev.type === 'hit') {
         boomStat.hits++; if (ev.res === 'dead') boomStat.kills++;
@@ -238,6 +238,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
     const rel = throwRel(); let aT = 0;
     if (b.wind) { const p = Math.min(1, b.wind.t / BM.windS); aT = 1; bPose.u = 0; bPose.tc = rel - THROW.lead * (1 - p); bRel = -1; }
     else if (bRel >= 0) { bRel += dt; bPose.u = Math.min(1, bRel / 0.1); bPose.tc = rel + bRel * THROW.k; const hold = THROW.after / THROW.k; aT = bRel < hold ? 1 : Math.max(0, 1 - (bRel - hold) / THROW.out); if (aT <= 0) bRel = -1; }
+    if (inDeer) { aT = 0; bPose.a = 0; }   // в олене бросок сидя, без стойки (тело духа спрятано)
     bPose.a = aT > bPose.a ? Math.min(aT, bPose.a + dt / THROW.inS) : aT < bPose.a && bRel < 0 ? Math.max(aT, bPose.a - dt / 0.15) : aT;   // входит за inS; сорванный замах опускается за 0.15 с
     // в полёте
     flyM.visible = flyGlow.visible = !!f;

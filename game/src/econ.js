@@ -835,7 +835,7 @@ export function createEcon(ctx) {
     else if (ev.type === 'faith') { popup(ev.n, ev.x, ev.z); if (ev.loot) for (const f of folk.values()) if (f.carry && !f.p.carry) { world.remove(f.carry); f.carry = null; } }
     // направление "Дух": принесённое к костру - дань у костра (spirit.js), не в кошелёк
     else if (ev.type === 'tribute') { if (ctx.spirit) ctx.spirit.onTribute(ev); if (ev.loot) for (const f of folk.values()) if (f.carry && !f.p.carry) { world.remove(f.carry); f.carry = null; } }
-    else if (ev.type === 'bell') { if (BELL_SOUND) { audio.at('bellTown', 0, 0); setTimeout(() => audio.at('bellTown', 0, 0), 700); setTimeout(() => audio.at('bellTown', 0, 0), 1400); } toast(ctx.bellText || 'Колокол! Все бегут к костру', 4); }
+    else if (ev.type === 'bell') { if (BELL_SOUND) { audio.at('bellTown', 0, 0); setTimeout(() => audio.at('bellTown', 0, 0), 700); setTimeout(() => audio.at('bellTown', 0, 0), 1400); } }   // 28.11 Лёша: плашку про колокол и пустой кошелёк убрали (ctx.bellText остаётся для проверок)
     else if (ev.type === 'drop') { const vw = views.get(ev.b); if (vw && vw.cart) vw.cartK = 0; }
     else if (ev.type === 'cargo') { const b = E.building(S, ev.b); audio.at('pop', b.storePos.x, b.storePos.z); if (ctx.spirit) ctx.spirit.onCargo(b, ev.n); if (S.spirit && CART_TRIPS) { const vw = views.get(b.id); if (vw && vw.cart) vw.load = (vw.load || 0) + ev.n; } }   // дух: дань копится в постройке; груз - и в ходку с тачкой (п.5)
     else if (ev.type === 'knocked') { const f = folk.get(ev.p); if (f) { if (ev.tool) { setLook(f.v, 'idle'); f.look = 'idle'; } f.v.ecoClip = 'scared'; audio.at('plop', f.v.x, f.v.z); for (let i = 0; i < 8; i++) fx.spark(f.v.x, f.v.root.position.y + 0.5, f.v.z, 3, 1.2, 0.4); } }
