@@ -74,12 +74,13 @@ test('уровни ворот: 100 / 200 / 400 чудико-секунд, цен
   S.isNight = true; S.plots[3].level = 1; assert.equal(SR.canUpgrade(S, 3), false, 'ночью нельзя'); S.isNight = false; S.plots[3].level = 3;
   const S2 = fresh(); SR.deserialize(S2, JSON.parse(JSON.stringify(SR.serialize(S)))); assert.equal(S2.plots[3].level, 3); assert.equal(S2.plots[0].level, 1);
 });
-test('волна: логово выпускает своих пачкой за 12 с; первая ночь - по одному; рост по ночам линейный', () => {
+test('волна: логово выпускает своих пачкой за burstS (28.11: 5 с, было 12); первая ночь - по одному; рост по ночам линейный', () => {
   const S = fresh(); S.lairs.forEach((l) => { l.raid = true; }); S.lairs[0].land = true;
   const q = SR.planNight(S, 5);
   for (const l of S.lairs) { const t = q.filter((x) => x.lair === l.key).map((x) => x.t); assert.equal(t.length, SR.lairCount(l, 5)); assert.ok(Math.max(...t) - Math.min(...t) <= RULES.burstS + 1e-9, l.key); assert.ok(Math.min(...t) >= 0 && Math.max(...t) < RULES.spawnS); }
   assert.equal(SR.lairCount({ big: true }, 1), 1);
-  const big = [2, 4, 6, 8].map((n) => SR.lairCount({ big: true }, n)); assert.ok(big[1] - big[0] === big[3] - big[2] || Math.abs((big[1] - big[0]) - (big[3] - big[2])) <= 1, 'ровный рост: ' + big);
+  const big = [5, 6, 7, 8].map(   // 28.11: после разгона (ночи 2-4 в ramp), иначе при raidK 2.0 ступени расходятся
+    (n) => SR.lairCount({ big: true }, n)); assert.ok(big[1] - big[0] === big[3] - big[2] || Math.abs((big[1] - big[0]) - (big[3] - big[2])) <= 1, 'ровный рост: ' + big);
   assert.ok(SR.lairCount({ big: true }, 5) > SR.lairCount({ land: true }, 5) && SR.lairCount({ land: true }, 5) > SR.lairCount({}, 5));
 });
 test('месть с одной стороны: мстят логова тех же ворот, что и разорённое, x1.5; остальные тянут жребий; нет таких - все', () => {
