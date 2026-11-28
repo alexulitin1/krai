@@ -51,7 +51,7 @@ test('место: Мыс Древа - своя дальняя земля (под
   const T = D.SPOT.tree;
   for (const l of LAY.lairs) assert.ok(Math.hypot(l.x - T.x, l.z - T.z) > 9, 'до логова ' + l.key + ' больше 9');
   for (const k of [...R36, 'forestE', 'forestW', 'pond', 'beach', 'east', 'village']) { const q = REGIONS.find((g) => g.key === k); assert.ok(Math.hypot(q.x - T.x, q.z - T.z) > q.r + 3, 'не на земле ' + k); }
-  const camp = LAY.camps.find((c) => c.n === 4 && c.refill === 50); assert.ok(Math.hypot(camp.x - T.x, camp.z - T.z) > 20, 'далеко от Глухого лагеря');
+  const camp = LAY.camps.find((c) => c.key === 'forestE' || c.key === 'spring'); assert.ok(Math.hypot(camp.x - T.x, camp.z - T.z) > 20, 'далеко от Глухого лагеря');
   assert.ok(Math.hypot(T.x, T.z) > 21, 'дальний край острова: ' + Math.hypot(T.x, T.z).toFixed(1));
   withAll(() => { for (const p of [T, D.SPOT.sign, D.SPOT.graze]) assert.ok(height(p.x, p.z) > 0.35, 'на суше'); });
   const s = levels.slice(); levels.fill(0); levels[regIndex('village')] = 1; levels[regIndex('pond')] = 1;

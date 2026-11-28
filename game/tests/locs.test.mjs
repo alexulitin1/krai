@@ -49,11 +49,11 @@ function staffed(S, plot, type, role = RULES.racks[type] && RULES.racks[type].ro
 const addPeasants = (S, n) => { const t = S.buildings[0]; for (let i = 0; i < n; i++) { const p = { id: S.ids++, kind: 'peasant', decor: null, role: null, tool: null, home: t.id, work: null, camp: -1, slot: -1, x: 0.5 * i, z: 1, task: null, goal: null, arrived: true, seq: 0, bag: 0 }; S.people.push(p); } };
 
 // ---------------------------------------------------------------- раскладка и цены
-test('раскладка: в Восточном лесу нет лесопилки; Глухой лагерь в чаще за логовом - 4 места, пополнение 50 с', () => {
+test('раскладка: в Восточном лесу нет лесопилки; Глухой лагерь в чаще за логовом - 3 места, пополнение 135 с', () => {
   assert.equal(EAST_SAWMILL, false);
   assert.ok(!LAY.plots.build.some((b) => b.key === 'forestE'), 'места лесопилки Восточного леса нет');
   const c = LAY.camps.find((q) => q.key === CK), l = LAY.lair('forestE');
-  assert.deepEqual([c.n, c.refill], [4, 50]);
+  assert.equal(c.n, 3); assert.ok(!c.refill, "28.11: своего срока нет - действует RULES.campRefill (135 с)");
   if (CAMP_MEADOW) { const st = LAY.plots.far.find((b) => b.kind === 'stand'); assert.ok(Math.hypot(c.x - st.x, c.z - st.z) < 0.8, 'на месте засидки Оленьего луга'); assert.ok(!LAY.camps.some((q) => q.key === 'forestE'), 'в Восточном лесу лагеря нет'); }
   else { assert.ok(Math.hypot(c.x - 11.6, c.z + 11.2) < 0.01, 'около (11.6, -11.2)'); assert.ok(Math.hypot(c.x, c.z) > Math.hypot(l.x, l.z), 'дальше логова от костра'); }
 });
@@ -97,12 +97,12 @@ test('полуциферблат: дуга день 150 + закат 20 + ноч
 });
 
 // ---------------------------------------------------------------- Глухой лагерь
-test('Глухой лагерь: 4 бродяги с подъёмом леса, найм 1 вера, пустое место занимается через 50 с', () => {
+test('Глухой лагерь: 3 бродяги с подъёмом леса, найм 1 вера, место занимается через 135 с (28.11)', () => {
   const S = fresh({ village: true, [CK]: true }); addPeasants(S, 0); S.buildings[0].type = 'house';
-  const c = S.camps.find((q) => q.key === CK); assert.equal(tramps(S).filter((p) => p.camp === c.id).length, 4);
+  const c = S.camps.find((q) => q.key === CK); assert.equal(tramps(S).filter((p) => p.camp === c.id).length, 3);
   const f0 = S.wallet.n, t = tramps(S).find((p) => p.camp === c.id); assert.equal(E.hire(S, t.id), 'ok'); assert.equal(S.wallet.n, f0 - 1);
-  run(S, 49, 10); assert.equal(c.slots.filter((x) => x !== null).length, 3, '49 с - место ещё пустое');
-  run(S, 1.5); assert.equal(c.slots.filter((x) => x !== null).length, 4, '50 с - бродяга вернулся');
+  run(S, 134, 10); assert.equal(c.slots.filter((x) => x !== null).length, 2, '134 с - место ещё пустое');
+  run(S, 1.5); assert.equal(c.slots.filter((x) => x !== null).length, 3, '135 с - бродяга вернулся');
 });
 test('нанятый, пойманный чудиком за воротами, - снова бродяга, вера за найм пропала; дошедший до кольца - житель', () => {
   const S = fresh({ village: true, [CK]: true }); S.buildings[0].type = 'house';

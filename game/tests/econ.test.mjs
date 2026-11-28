@@ -123,10 +123,10 @@ test('найм: при свободном месте 1 вера; нанятый 
   const t2 = tramps(S)[0]; assert.equal(E.hire(S, t2.id), 'ok'); E.step(S, DT, { dayT: 100, phase: 'day' });
   assert.ok(['pray', 'fire'].includes(t2.task.type), 'без висящего инструмента - к костру или тотему, а не ' + t2.task.type);
 });
-test('лагерь: пустое место занимается через 75 с', () => {
+test('лагерь: бродяга приходит раз в пол суток (135 с), по одному (28.11)', () => {
   const S = fresh({ village: true, forestE: true }); staffed(S, 2, 'house');
   const t = tramps(S)[0]; assert.equal(E.hire(S, t.id), 'ok'); assert.equal(tramps(S).length, 1);
-  run(S, 74); assert.equal(tramps(S).length, 1); run(S, 1.5); assert.equal(tramps(S).length, 2);
+  run(S, 134); assert.equal(tramps(S).length, 1); run(S, 1.5); assert.equal(tramps(S).length, 2);
 });
 test('работник везёт полную тачку: 3 груза = 9 веры у костра; пока везёт, постройка стоит', () => {
   const S = fresh({ village: true, forestE: true }); const saw = staffed(S, SAW, 'sawmill');

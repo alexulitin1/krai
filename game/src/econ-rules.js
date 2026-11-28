@@ -113,7 +113,7 @@ export const RULES = {
   menu: { core: ['house', 'carpentry', 'smithy'], house: ['house'], field: ['field', 'house'], sawmill: ['sawmill'], fishery: ['fishery'],
     // поправка 3.6: дальние земли - поле с валунами (сначала расчистка, потом мельница), роща, луг, корабль
     rye: ['clear', 'mill'], oakmill: ['oakmill'], stand: ['stand'], wreck: ['wreck'] },
-  campRefill: 75,                      // пустое место в лагере бродяг занимается через 75 с (правило 12); у лагеря может быть свой срок (camp.refill)
+  campRefill: 135,                     // 28.11 Лёша: бродяга приходит в лагерь раз в пол суток (135 с из 270), по одному на лагерь, не сразу на все пустые места (правило 12); у лагеря может быть свой срок (camp.refill)
   ringR: 5.0,                          // радиус первого кольца: нанятый, не дошедший до него, ещё "в пути" (поправка 3.6)
   // дальние земли: работа там кончается раньше колокола - так, чтобы бегом (0.70) успеть к воротам до их закрытия (170 с).
   // Запас 4 с [взял пока: по колоколу с 20 ед. бегом выходит 28 с - больше заката, и плотники дола оставались за воротами]
@@ -674,8 +674,8 @@ export function step(S, dt, env = {}, R = RULES) {
   const ph = env.phase || S.phase;
   if (ph !== S.phase) { const was = S.phase; S.phase = ph; if (ph !== 'day' && was === 'day') bell(S, R); else if (ph === 'day') dawn(S, R); }
   S.t += dt;
-  // лагеря: пустое место занимается через 75 с
-  for (const c of S.camps) { if (!c.filled) continue; for (let i = 0; i < c.n; i++) if (c.slots[i] === null) { c.wait[i] += dt; if (c.wait[i] >= (c.refill || R.campRefill)) spawnTramp(S, c, i); } }
+  // лагеря: раз в campRefill (пол суток) приходит один бродяга - ждёт первое пустое место, остальные пустые не копят время
+  for (const c of S.camps) { if (!c.filled) continue; const i = c.slots.indexOf(null); if (i < 0) continue; c.wait[i] += dt; if (c.wait[i] >= (c.refill || R.campRefill)) spawnTramp(S, c, i); }
   // дальние земли под вечер (поправка 3.6): работник у дальней постройки и охотник за оленем уходят к воротам заранее
   if (S.phase === 'day') for (const p of S.people) {
     if (!p.task || p.kind !== 'peasant') continue;

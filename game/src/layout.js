@@ -185,9 +185,9 @@ LAY.plots.build = [
 // появляется, когда луг поднят; тропинка - от конца ветки луга (как у засидки). 4 места и пополнение 50 с - как было.
 // CAMP_MEADOW = false - лагерь снова в чаще Восточного леса
 export const CAMP_MEADOW = true;
-const MEADOW_CAMP = { key: 'spring', n: 4, x: 16.7, z: -2.0, refill: 50, name: 'Луговой лагерь', far: true, clear: 3.0 };   // clear - без деревьев вокруг (veg.js), иначе лагерь за кронами
+const MEADOW_CAMP = { key: 'spring', n: 3, x: 16.7, z: -2.0, name: 'Луговой лагерь', far: true, clear: 3.0 };   // clear - без деревьев вокруг (veg.js), иначе лагерь за кронами
 LAY.camps = [
-  EAST_SAWMILL ? { key: 'forestE', n: 2, ...P(11.4, -36) } : CAMP_MEADOW ? MEADOW_CAMP : { key: 'forestE', n: 4, x: 11.6, z: -11.2, refill: 50, name: 'Глухой лагерь' },
+  EAST_SAWMILL ? { key: 'forestE', n: 2, ...P(11.4, -36) } : CAMP_MEADOW ? MEADOW_CAMP : { key: 'forestE', n: 3, x: 11.6, z: -11.2, name: 'Глухой лагерь' },
   // пункт 18 теста руками: лагерь Западного леса стоял в 2.2 от площадки лесопилки и перекрывал её край - нажатие туда
   // открывало найм, а не стройку ("пока стоит логово, лесопилку не построить"). Сдвинут по кругу на 8 градусов (было 222)
   { key: 'forestW', n: 2, ...P(11.4, 230) },
