@@ -23,6 +23,7 @@ import * as E from './econ-rules.js';
 import { height } from './terrain.js';
 import { RULES as SR } from './siege-rules.js';
 import { touchDevice } from './mobile-input.js';
+import { LAY } from './layout.js';
 
 export const ONB_KEY = 'island-onb-v1';
 const ARCHER_STEP = true;   // П1 (тест руками 5): шаг "Построй лачугу лучника" после дома; false - как было
@@ -44,7 +45,16 @@ const TRIB_STEP = true;   // 27.11 UI: шаг "дань" (см. STEPS)
 // кружки оплаты того же места - над ними. Шаги без круга (над домом, над лучником - at.y) - как было. LOW_ARROW = false - как было
 const LOW_ARROW = true, ARROW_Y = 0.7, ARROW_S = 0.75, ARROW_BOB = 0.1;
 
-export function createOnboard(ctx, { spirit, econ, regions, camera }) {
+// 28.11 Лёша (продолжение онбординга): после дома у духа остаётся 3 очка - ровно на три куска частокола (цена 1). Шаги:
+//   walls    - "Построй стену" (3 куска, стрелка к ближнему свободному участку);
+//   wallcoin - на четвёртый кусок очков нет: к этому моменту охотник уже принёс очко в сумке - стрелка на него, "Забери очко";
+//   wall4    - с очком в кошельке: достроить четвёртый кусок;
+//   pond     - подсказать следующую землю: Водопой (озеро и бродяги), стрелка к бурлящей воде у берега.
+// Пока идёт онбординг до четвёртого куска включительно, третий лук не продаётся (rackLock, надписи над стойкой нет): два очка
+// на лук съели бы стены. WALL_STEPS = false - этих шагов и запрета третьего лука нет, как было
+const WALL_STEPS = true, WALLS_FIRST = 3;
+
+export function createOnboard(ctx, { spirit, econ, regions, camera, siege }) {
   const ES = econ.state, sd = spirit.dbg, touch = touchDevice();
   const key = touch ? 'тапни' : 'пробел', hold = touch ? 'держи палец' : 'держи пробел';
   // тексты шагов: коротко, по-разному для клавиатуры и пальца
@@ -62,6 +72,13 @@ export function createOnboard(ctx, { spirit, econ, regions, camera }) {
     smithyNear: 'Лачуга лучника - там купишь лук',
     bows: (n) => 'Купи 2 лука: ' + hold + ' (' + n + '/2)',   // П1 (тест руками 6): на старте два лучника
     bowsNear: (n) => 'Лук - лучник: охота и оборона (' + n + '/2)',
+    wall: (n) => 'Построй стену: ' + hold + ' (' + n + '/' + WALLS_FIRST + ')',
+    wallNear: (n) => 'Стена: ' + hold + ' (' + n + '/' + WALLS_FIRST + ')',
+    wallCoin: 'Очки кончились: забери очко у охотника',
+    wallWait: 'Охотник скоро принесёт очко - подожди',
+    wall4: 'Дострой четвёртый кусок стены: ' + hold,
+    pond: 'Подними Водопой: озеро и бродяги, ' + hold,
+    pondCoin: 'Водопой: озеро и бродяги - нужно очко у охотника',
     tribute: 'Дань готова - подойди, заберёшь',   // 27.11 UI: шаг "дань" (spirit.js TRIBUTE_HINT)
   };
   let done = {}; try { done = JSON.parse(localStorage.getItem(ONB_KEY) || '{}') || {}; } catch (err) { done = {}; }
@@ -92,7 +109,17 @@ export function createOnboard(ctx, { spirit, econ, regions, camera }) {
   const hammersN = () => ES.people.filter((p) => p.kind === 'peasant' && (p.tool === 'hammer' || p.role === 'carpenter')).length + ES.buildings.reduce((s, b) => s + (b.rack && b.rack.items ? b.rack.items.filter((t) => t === 'hammer').length : 0), 0);
   // spirit.js спрашивает у каждой стойки: null - можно, иначе код причины (WHY.bows2). Только в цепочке ONB6, пока шаг "2 лука"
   // не пройден и первой ночи не было (старые сохранения без этого шага не запираем навсегда)
-  if (HAMMER_LOCK && ONB6) sd.rackLock = (b, tool) => (tool === 'hammer' && !done.bows && !done.dusk && bowsN() < ONB_BOWS && hammersN() >= 1 ? 'bows2' : null);
+  if (HAMMER_LOCK && ONB6) sd.rackLock = (b, tool) => (tool === 'hammer' && !done.bows && !done.dusk && bowsN() < ONB_BOWS && hammersN() >= 1 ? 'bows2'
+    : WALL_STEPS && tool === 'bow' && bowsN() >= ONB_BOWS && !done.wall4 && !done.dusk ? 'bows3' : null);   // 28.11: третий лук - после четвёртого куска стены
+  // 28.11: частокол (siege.state.plots) и очки в кошельке духа (ctx.faith.n)
+  const SGS = siege && siege.state, purse = () => (ctx.faith ? ctx.faith.n : 0);
+  const wallsN = () => (SGS ? SGS.plots.filter((q) => q.state === 'building' || q.state === 'built').length : 0);
+  // ближний к духу участок, который можно строить впервые (или заново): круг на воротах участка, как кружки оплаты духа
+  const wallAt = () => { if (!SGS) return null; const l = SGS.plots.filter((q) => (q.state === 'none' || q.state === 'broken') && siege.canBuild(q.i)).map((q) => LAY.ring1.gates[q.i]).filter(Boolean); const g = nearest(l); return g && { x: g.x, z: g.z, r: 1.0 }; };
+  // очко охотника: ближняя сумка (источник 'h' + id) с очками, иначе дань у склада; нет ни того ни другого - охотник ещё на охоте
+  const coinAt = () => { const h = nearest((sd.sources ? sd.sources() : []).filter((q) => q.key[0] === 'h' && q.n > 0)); if (h) return { x: h.x, z: h.z, r: 0.6 }; const t = tribAt(); if (t) return { x: t.x, z: t.z, r: 0.7 };
+    const a = archer(); if (a) { const f = fig(a); return { x: f.x, z: f.z, r: 0, noRing: true, y: 1.9, wait: true }; } return null; };
+  const near = (at, d = 2.6) => !!at && Math.hypot(at.x - sd.sp.x, at.z - sd.sp.z) < d;
   // шаги: avail - когда показывать, ok - выполнен, at - куда стрелка, r - круг на земле, text
   const STEPS = [
     { k: 'hire', ok: () => peasantsN() >= (ONB6 ? ONB_HIRE : 2) || (!startTramps().length && ES.people.some((p) => p.kind === 'peasant')),
@@ -122,6 +149,14 @@ export function createOnboard(ctx, { spirit, econ, regions, camera }) {
     // 27.11 UI (отзыв игрока 27.11 17:59: "непонятно, как собирать дань"): у постройки добычи накопилась дань - круг у её склада
     // и стрелка, "Дань готова - подойди, заберёшь"; выполнен, когда дух впервые забрал дань у постройки (spirit.js dbg.tribB).
     // Последний в цепочке: номера прежних шагов не сдвигаются. TRIB_STEP = false - шага нет, как было
+    // 28.11: продолжение цепочки после дома (см. WALL_STEPS). prio - показываются раньше обычных; в конце массива: номера прежних шагов не сдвигаются
+    ...(WALL_STEPS && siege ? [
+      { k: 'walls', prio: true, ok: () => wallsN() >= WALLS_FIRST, avail: () => has('house', 'done') && !!done.houseInfo && ES.phase === 'day' && !!wallAt(), at: () => wallAt(), text: (at) => (near(at) ? T.wallNear(wallsN()) : T.wall(wallsN())) },
+      { k: 'wallcoin', prio: true, ok: () => wallsN() >= WALLS_FIRST && (purse() >= 1 || wallsN() >= WALLS_FIRST + 1), avail: () => ES.phase === 'day' && wallsN() >= WALLS_FIRST && wallsN() < WALLS_FIRST + 1 && purse() < 1 && !!coinAt(),
+        at: () => coinAt(), text: (at) => (at && at.wait ? T.wallWait : T.wallCoin) },
+      { k: 'wall4', prio: true, ok: () => wallsN() >= WALLS_FIRST + 1, avail: () => ES.phase === 'day' && wallsN() >= WALLS_FIRST && purse() >= 1 && !!wallAt(), at: () => wallAt(), text: () => T.wall4 },
+      { k: 'pond', prio: true, ok: () => regions.byKey.pond.state >= 1, avail: () => ES.phase === 'day' && wallsN() >= WALLS_FIRST + 1, at: () => { const s = sd.shore().pond; return s && { x: s.x, z: s.z, r: 0.75 }; }, text: () => (purse() < 1 ? T.pondCoin : T.pond) },
+    ] : []),
     ...(TRIB_STEP ? [{ k: 'tribute', ok: () => (sd.tribB || 0) > 0, avail: () => ES.phase === 'day' && !!tribAt(), at: () => { const s = tribAt(); return s && { x: s.x, z: s.z, r: 0.7 }; }, text: () => T.tribute }] : []),
   ].filter((q) => q.k !== 'smithy5');   // П1 (6): шаг кузни теста руками 5 при ONB6 не нужен - кузня стоит раньше в цепочке
 

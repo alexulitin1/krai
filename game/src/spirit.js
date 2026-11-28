@@ -30,8 +30,8 @@ const NAMES = { house: 'Дом', carpentry: 'Плотницкая', smithy: 'К�
   hire: 'Нанять бродягу', possess: 'Вселиться в оленя', gate: 'Частокол и ворота', repair: 'Ворота заново', tower: 'Башня лучника', raid: 'Поход на логово', land: 'Поднять землю' };
 const WHY = { max: 'уже есть', closed: 'место закрыто', no: 'нельзя', stones: 'сначала расчистка', full: 'стойка полна', taken: 'есть работник', nobed: 'нет места в доме',
   nogate: 'сначала ворота', busy: 'отряд в походе', few: 'мало сторожей', late: 'поздно', night: 'ночью нельзя',
-  bows2: 'сначала 2 лука' };   // тест руками 7, П1: второй молот в онбординге - после двух луков (onboard.js rackLock)
-const LOCK_TEXT = { bows2: 'Сначала 2 лука' };   // П1 (7): эти причины видны игроку надписью над местом (остальные - как было, ничего)
+  bows2: 'сначала 2 лука', bows3: 'третий лук позже' };   // тест руками 7, П1: второй молот в онбординге - после двух луков (onboard.js rackLock)
+const LOCK_TEXT = {};   // 28.11 Лёша: надписи над запертой стойкой нет (раньше bows2: 'Сначала 2 лука'); сам замок остаётся (onboard.js rackLock), кружков оплаты нет   // П1 (7): эти причины видны игроку надписью над местом (остальные - как было, ничего)
 const PROD = { sawmill: 1, fishery: 1, field: 1, mill: 1, oakmill: 1 };
 // П1 (тест руками 6): онбординг - 3 бродяги, 3 жильца до первого дома (плотник и 2 лучника), стартовая вера на всю цепочку.
 // Цепочка: найм 3x1 + долина 1 + плотницкая 1 + молот 2 + кузня 2 + 2 лука по 2 + дом 2 = 15; взял пока: запас 3 -> 18.
@@ -112,7 +112,10 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
   //   скользят), смена клипа - плавно (0.25 с); поворот - прежний доворот группы g по ходу;
   // - пока модель жителя грузится - виден сгусток (как было)
   const CHIEF_ON = P.SPIRIT_CHIEF;
-  const CH = { base: 0.3, rim: 2.1, alpha: 0.62, crownK: 1.25, heart: 0.33, heartS: 0.55, wispS: 0.5, fadeS: 0.8, idleV: 0.05 };   // взял пока на свой вкус
+  // 28.11 Лёша: "убрать свечение под ногами с разноцветными точками, самого гг сделать более отчётливо видным".
+  // GROUND_GLOW = false - нет пятна света под духом и искр-частиц вокруг (fx.glow); true - как было
+  const GROUND_GLOW = false;
+  const CH = { base: 0.5, rim: 1.7, alpha: 0.9,   /* 28.11: плотнее и ярче в середине (было base 0.3, rim 2.1, alpha 0.62) */ crownK: 1.25, heart: 0.33, heartS: 0.55, wispS: 0.5, fadeS: 0.8, idleV: 0.05 };   // взял пока на свой вкус
   const ghostU = [];
   function ghostMat(color, k = 1) {
     const U = { gFade: { value: 1 }, gRim: { value: CH.rim * k }, gBase: { value: CH.base * k } }; ghostU.push(U);
@@ -858,7 +861,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
   function update(dt) {
     time += dt;
     if (!born) {
-      g.visible = birthT >= 0; glow.visible = g.visible;
+      g.visible = birthT >= 0; glow.visible = GROUND_GLOW && g.visible;
       if (playing()) birthStep(dt);
       const k = birthT < 0 ? 0 : Math.min(1, birthT / BIRTH.formS), e = k * k * (3 - 2 * k);
       g.position.set(sp.x, Math.max(height(sp.x, sp.z), 0) + 0.12, sp.z); g.scale.setScalar(1.2 * Math.max(0.001, e)); morph(time, 2 - e); glowMat.opacity = 0.4 * e; glow.position.set(sp.x, Math.max(height(sp.x, sp.z), 0) + 0.03, sp.z);
@@ -867,7 +870,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
       lights.forEach((m) => { m.visible = false; }); mark.visible = false;
       focusStep(dt); coinsStep(dt); uiStep(dt); if (sacred) sacred.update(dt, { born }); return;
     }
-    g.visible = true; glow.visible = true; if (deadT < 0) g.scale.setScalar(1.2);
+    g.visible = true; glow.visible = GROUND_GLOW; if (deadT < 0) g.scale.setScalar(1.2);
     placesT -= dt; if (placesT <= 0) { placesT = 0.5; syncSources(); shoreStep(); }
     // рассвет после первой ночи: погасший дух загорается у тотема с пустым кошельком (Д28)
     const night = ES.phase !== 'day'; if (wasNight && !night && sp.out) { const ps = life.praySpot; P.relight(sp, ps.x + 0.6, ps.z + 0.6); econ.toast('Дух снова горит - у тотема, с пустым кошельком', 4); } wasNight = night;
@@ -941,7 +944,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
     glow.position.set(sp.x, y + 0.03, sp.z); glowMat.opacity = deadT < 0 ? 0.4 * (sp.out ? 0.3 : 1) : glowMat.opacity;
     const camD = camera.position.distanceTo(controls.target), mk = Math.max(0, Math.min(1, (camD - 30) / 20));
     markMat.opacity = mk * (0.55 + 0.3 * Math.sin(time * 4)); mark.visible = false;   // круг на карте убран (правка Лёши 12:11, п. 1) mark.position.set(sp.x, y + 0.08, sp.z); mark.scale.setScalar(0.8 + camD * 0.03);
-    if (sp.alive && !sp.out && Math.random() < dt * (sv > 0.05 ? 40 : 14)) fx.glow.emit({ x: sp.x - Math.sin(face) * 0.12 + (Math.random() - 0.5) * 0.1, y: y + 0.3 + Math.random() * 0.2, z: sp.z - Math.cos(face) * 0.12 + (Math.random() - 0.5) * 0.1, vx: -sp.vx * 0.2, vy: 0.25 + Math.random() * 0.3, vz: -sp.vz * 0.2, life: 0.6 + Math.random() * 0.6, s0: 0.09, s1: 0.01, a: 0.9, r: 1.4, g: 2.0, b: 2.8, drag: 1.5, fadeIn: 0.05 });
+    if (GROUND_GLOW && sp.alive && !sp.out && Math.random() < dt * (sv > 0.05 ? 40 : 14)) fx.glow.emit({ x: sp.x - Math.sin(face) * 0.12 + (Math.random() - 0.5) * 0.1, y: y + 0.3 + Math.random() * 0.2, z: sp.z - Math.cos(face) * 0.12 + (Math.random() - 0.5) * 0.1, vx: -sp.vx * 0.2, vy: 0.25 + Math.random() * 0.3, vz: -sp.vz * 0.2, life: 0.6 + Math.random() * 0.6, s0: 0.09, s1: 0.01, a: 0.9, r: 1.4, g: 2.0, b: 2.8, drag: 1.5, fadeIn: 0.05 });
     if (sacred) sacred.update(dt, { born });   // олень Древа: тело духа, таран, Древо мерцает
     coinsStep(dt); uiStep(dt); loseStep(dt);
   }

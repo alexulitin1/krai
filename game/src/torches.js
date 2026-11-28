@@ -7,15 +7,21 @@ import { height } from './terrain.js';
 import { LAY } from './layout.js';
 import { torch } from './coded-eco.js';
 
+import { PHONE } from './quality.js';
+
+// 28.11 Лёша (iPhone 12): у нижних (южных) ворот факелы не светили. Пятно лежит по земле на 0.025 выше точной высоты рельефа,
+// а меш земли на телефоне грубее и точность глубины ниже - на склоне у ворот пятно уходило под землю. Теперь пятно выше
+// (на телефоне ещё выше) и со смещением глубины к камере. POOL_LIFT = 0.025 и без смещения - как было
+const POOL_LIFT = PHONE ? 0.11 : 0.05, POOL_OFFSET = true;
 const TORCH_FIRE = true, TORCH_K = 0.2;   // п.6 раунда 4: огонь костра на факеле; размер - 0.2 от полного костра (костёр сейчас 0.5)
 
 export function createTorches(ctx, siege) {
   const { world } = ctx, items = new Map();
-  const poolMat = new THREE.MeshBasicMaterial({ map: ctx.texDot, color: new THREE.Color(1.0, 0.55, 0.2), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+  const poolMat = new THREE.MeshBasicMaterial({ map: ctx.texDot, color: new THREE.Color(1.0, 0.55, 0.2), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, polygonOffset: POOL_OFFSET, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
   // пятно света лежит по земле: сетка, вершины подняты на высоту земли под ними
   function pool(x, z, r) {
     const geo = new THREE.PlaneGeometry(r * 2, r * 2, 8, 8).rotateX(-Math.PI / 2), P = geo.attributes.position, y0 = height(x, z);
-    for (let i = 0; i < P.count; i++) P.setY(i, Math.max(height(x + P.getX(i), z + P.getZ(i)), 0) - y0 + 0.025);
+    for (let i = 0; i < P.count; i++) P.setY(i, Math.max(height(x + P.getX(i), z + P.getZ(i)), 0) - y0 + POOL_LIFT);
     const m = new THREE.Mesh(geo, poolMat); m.renderOrder = 2; m.frustumCulled = true; return m;
   }
   function add(key, x, z) {

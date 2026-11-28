@@ -15,10 +15,8 @@ export const FOLK_HUD = true;
 const ICO = {
   people: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.6 2.7-6 6-6s6 2.4 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M15.8 14.3c2.9.3 5.2 2.4 5.2 5.7"/>',
   free: '<circle cx="9" cy="7.5" r="3"/><path d="M3 20c0-3.6 2.7-6 6-6s6 2.4 6 6"/><path d="M16 6a2.4 2.4 0 1 1 3.3 2.2c-.8.4-1.1.9-1.1 1.7"/><path d="M18.2 13v.1"/>',
-  tramps: '<path d="M3 20L12 5l9 15z"/><path d="M12 20l-2.5-5h5z"/>',
-  guards: '<path d="M12 3l7 3v5c0 5-3.4 8.2-7 10-3.6-1.8-7-5-7-10V6z"/><path d="M12 8v8M9 11h6"/>',
 };
-const LABEL = { people: 'жители', free: 'свободны', tramps: 'бродяги', guards: 'воины' };
+const LABEL = { people: 'жители', free: 'безработные' };   // 28.11 Лёша: только жители и безработные (сколько работы можно дать); бродяг и воинов в плашке нет
 
 // числа по состоянию экономики (econ.state); вынесено отдельно - можно проверить без страницы
 export function folkCounts(S) {
@@ -60,13 +58,11 @@ export function createFolkHud({ econ, born }) {
     const c = folkCounts(ES); last = c;
     const k = [c.people, c.free, c.tramps, c.guards, c.archers, c.spears, c.beds].join(',');
     if (k === key) return; key = k;
-    for (const n of ['people', 'free', 'tramps', 'guards']) cells[n].b.textContent = c[n];
+    for (const n of ['people', 'free']) cells[n].b.textContent = c[n];
     cells.free.s.classList.toggle('hot', c.free > 0);
     cells.people.s.title = 'Жители: ' + c.people + ', мест в домах ' + c.beds;
-    cells.free.s.title = 'Свободные: ' + c.free + ' - без дела, ждут инструмент (купи на стойке)';
-    cells.tramps.s.title = 'Бродяги в лагерях: ' + c.tramps + ' - брось очко рядом, наймёшь';
-    cells.guards.s.title = 'Воины: ' + c.guards + ' - лучники ' + c.archers + ', копейщики ' + c.spears;
-    el.setAttribute('aria-label', 'Жители ' + c.people + ', свободны ' + c.free + ', бродяги ' + c.tramps + ', воины ' + c.guards);
+    cells.free.s.title = 'Безработные: ' + c.free + ' - без дела, ждут инструмент (купи на стойке)';
+    el.setAttribute('aria-label', 'Жители ' + c.people + ', безработные ' + c.free);
   }
   function update(dt) { t -= dt; if (t > 0) return; t = 0.5; refresh(); }
   return { update, el, refresh, get counts() { return last; } };

@@ -183,12 +183,12 @@ test('охота: сторож бьёт зайца, при себе до 2 ве�
   assert.equal(S.wallet.n, f0 + 2); assert.equal(g.bag, 0);
   } finally { RULES.hares.bag = bag0; }
 });
-test('тест руками 5, Ж3: сумка охотника - 5 очков; при 2 зайцах в сумке и живых зайцах охотится дальше', () => {
-  assert.equal(RULES.hares.bag, 5);
+test('28.11 Лёша: сумка охотника - максимум 2 очка; с 1 очком не идёт к костру (обход и охота), с 2 - к костру', () => {
+  assert.equal(RULES.hares.bag, 2);
   const S = fresh(); const sm = staffed(S, 0, 'smithy'); E.buyTool(S, sm.id); run(S, 30, 2);
-  const g = S.people.find((p) => p.role === 'guard'); g.bag = 2; S.hares.push({ x: 6, z: 4, by: 0, id: S.ids++ }); g.task = null; run(S, DT);
-  assert.equal(g.task.type, 'hunt', 'с 2 очками - снова на охоту: ' + g.task.type);
-  g.bag = 5; g.task = null; run(S, DT); assert.equal(g.task.type, 'deposit', 'с 5 - к костру');
+  const g = S.people.find((p) => p.role === 'guard'); g.bag = 1; S.hares.push({ x: 6, z: 4, by: 0, id: S.ids++ }); g.task = null; run(S, DT);
+  assert.notEqual(g.task.type, 'deposit', 'с 1 очком - не к костру, обход или охота: ' + g.task.type);
+  g.bag = 2; g.task = null; run(S, DT); assert.equal(g.task.type, 'deposit', 'с 2 - к костру');
 });
 test('тест руками 5, Ж1: лучники днём обходят частокол поодиночке в 3-8 от стены, стоят и смотрят; заяц ближе 4.5 - стреляют с 3; под вечер - к воротам', () => {
   const S = fresh(); S.hares.length = 0; S.haresOn = true; const sm = staffed(S, 0, 'smithy'); S.wallet.n = 20;

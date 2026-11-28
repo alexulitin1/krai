@@ -318,7 +318,7 @@ ctx.spirit = spirit;
 if (spirit) initMobileInput({ spirit, controls, canvas, econ });
 // онбординг (пункт 12): шаги найм - земля - плотницкая - молот - дом - закат; ?showcase и ?all - без него
 const folkHud = spirit ? createFolkHud({ econ, born: () => spirit.born() }) : null;   // 27.11 UI: жители, свободные, бродяги, воины (до онбординга: его надпись у края обходит плашку)
-const onboard = spirit && !ALL ? createOnboard(ctx, { spirit, econ, regions, camera }) : null;
+const onboard = spirit && !ALL ? createOnboard(ctx, { spirit, econ, regions, camera, siege }) : null;
 // ---- наблюдение за игрой ----
 // Модуль телеметрии сам считает время, простои, жесты и ошибки. Отсюда он берёт только снимок состояния игры.
 tele = createTelemetry(stats, { canvas, renderer, MOBILE, life, regions, state: () => ({ lands: landsUp(), sites: life.sites.filter((st) => st.done).length, faith: ctx.faith.n, ripe: ctx.faith.ripe, hint: hintKey, cult: cult.state, path: cult.chosen,
