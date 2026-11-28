@@ -21,6 +21,11 @@ export const SPIRIT_ON = (() => { try { const q = globalThis.location ? globalTh
 // false - как было (сгусток). Для сравнения без пересборки: ?chief=0 - сгусток, ?chief=1 - вождь
 export const SPIRIT_CHIEF = (() => { try { const q = globalThis.location ? globalThis.location.search : ''; if (/[?&]chief=0/.test(q)) return false; if (/[?&]chief=1/.test(q)) return true; } catch (err) { /* нет адреса - node */ } return true; })();
 
+// 28.11 бумеранг (решение Лёши 28.11 10:01, отзыв "ночью скучновато, хочется больше влиять на защиту"): дух сам кидает
+// призрачный бумеранг в ближнего чудика - автоатака, кнопки нет. Бьёт вполсилы лучника, "пока больше для вида и фана".
+// false - как было (дух не дерётся). Для сравнения без пересборки: ?boom=0 - без бумеранга, ?boom=1 - с ним
+export const BOOM_ON = (() => { try { const q = globalThis.location ? globalThis.location.search : ''; if (/[?&]boom=0/.test(q)) return false; if (/[?&]boom=1/.test(q)) return true; } catch (err) { /* нет адреса - node */ } return true; })();
+
 // Все числа духа - здесь. [проба] - менять свободно. Единицы - наши: ед. острова и секунды игры.
 // Источник чисел - спецификация Fable 2026-11-26_spec-spirit.md (поправка 4.0, таблица "Числа", правила Д1-Д33); где её нет -
 // исследование 2026-11-26_research-kingdom-controls.md ("иссл."). Черновик брифа (шаг 0.9, кошелёк 40, удар 3) заменён ими.
@@ -67,6 +72,17 @@ export const SPIRIT = {
   knockNoPick: 2.0,     // выбитое дух не втягивает 2 с: ударивший успевает схватить (Д26) [взял пока]
   mercyNights: 2,       // [перенос Kingdom; было 1] первые две ночи: удар по пустому кошельку гасит духа до рассвета, а не убивает (Д28). В прогонах F треть гибелей - на 2-й ночи, до первой стражи
   lowWarn: 3,           // на закате при кошельке меньше 3 - предупреждение в тексте колокола (Д28)
+  // 28.11 бумеранг [проба, взял пока - кроме hit: его назвал Лёша]
+  boom: {
+    range: 3.0,         // берёт в цель ближнего чудика не дальше 3.0 (лучник с земли достаёт на 3.5, defense-rules.js range)
+    every: 2.5,         // от броска до броска 2.5 с (вместе с замахом) - как выстрел лучника (defense-rules.js reload); следующий - не раньше, чем бумеранг вернулся
+    hit: 0.5,           // попадание - половина попадания лучника (Лёша: "в пол урона лучника"): обычного чудика валят 4 броска, большого - 6
+    windS: 0.35,        // замах перед броском, с (за это время клип броска доходит до выброса руки)
+    speed: 7,           // летит туда и обратно 7 ед./с (стрела - 9): на полную дальность и назад - меньше секунды
+    catchR: 0.3,        // вернулся: ближе 0.3 к духу - в руке
+    maxS: 2.5,          // дольше 2.5 с за целью не гонится - поворачивает назад
+    calmS: 3,           // чудиков рядом нет 3 с - бумеранг снова на спине (картинка, spirit.js)
+  },
   // чудики и дух (Д30)
   chase: {
     sight: 6.0,         // видит духа с 6 ед.
@@ -261,6 +277,52 @@ export function scatter(x, z, k, seed = 1, r0 = 0.3, r1 = SPIRIT.scatter) {
   for (let i = 0; i < k; i++) { a += 2.399; const r = r0 + (r1 - r0) * ((i * 0.618 + seed * 0.37) % 1); out.push({ x: x + Math.cos(a) * r, z: z + Math.sin(a) * r }); }
   return out;
 }
+// ---------------------------------------------------------------- бумеранг (28.11)
+// Автоатака духа. Состояние - sp.boom: cool - сколько до следующего броска; wind - замах { id, t }; fly - бумеранг в полёте
+// { id, x, z, t, back }; face - номер ближнего чудика в дальности (картинка поворачивает духа к нему лицом - отходит спиной
+// вперёд); calm - сколько секунд рядом никого (картинка вешает бумеранг на спину).
+// В кого кидает: ближний живой чудик в range. Не трогает тех, кого нельзя ранить (hitWalker: вылезает, ныряет, горит, убит),
+// и защитника логова (defend) - его бьёт отряд в походе (defense-rules.js), как и у сторожей на постах.
+// Летит за целью (не промахивается, как стрелы); цель пропала или не догнал за maxS - поворачивает к духу. Бросать может
+// на ходу и на бегу: ход духа бумеранг не меняет. В олене (on = false) не кидает; тот, что уже летит, возвращается.
+// hit(id, k) - попадание силой k (в игре - siege-rules.js hitWalker), возвращает 'hit' | 'dead' | false.
+// Возвращает события кадра: { type: 'wind' | 'throw' | 'hit' | 'catch', id, res, x, z }
+const BOOM_SKIP = ['gone', 'dead', 'burn', 'sink', 'dive', 'emerge', 'defend'];
+export const boomCan = (w) => !!w && !BOOM_SKIP.includes(w.state);
+export function boomTarget(sp, walkers, R = SPIRIT) {
+  let best = null, bd = R.boom.range;
+  for (const w of walkers) { if (!boomCan(w)) continue; const d = hyp(w.x - sp.x, w.z - sp.z); if (d <= bd) { bd = d; best = w; } }
+  return best;
+}
+export function boomStep(sp, dt, walkers, hit, R = SPIRIT, on = true) {
+  const B = R.boom, b = sp.boom || (sp.boom = { cool: 0, wind: null, fly: null, face: 0, calm: 1e9 }), out = [];
+  const live = on && sp.alive && !sp.out;
+  b.cool = Math.max(0, b.cool - dt);
+  const near = live ? boomTarget(sp, walkers, R) : null;
+  b.face = near ? near.id : 0; b.calm = near || b.fly || b.wind ? 0 : b.calm + dt;
+  // замах: цель пропала - опускает руку, срок броска не тратится
+  if (b.wind) {
+    const w = walkers.find((q) => q.id === b.wind.id);
+    if (!live || !boomCan(w)) b.wind = null;
+    else { b.face = w.id; b.wind.t += dt; if (b.wind.t >= B.windS) { b.fly = { id: w.id, x: sp.x, z: sp.z, t: 0, back: false }; b.wind = null; b.cool = Math.max(0, B.every - B.windS); out.push({ type: 'throw', id: w.id, x: sp.x, z: sp.z }); return out; } }
+  }
+  // полёт: к цели, потом к духу
+  if (b.fly) {
+    const f = b.fly; f.t += dt;
+    const w = f.back ? null : walkers.find((q) => q.id === f.id);
+    if (!f.back && (!boomCan(w) || f.t > B.maxS)) f.back = true;
+    if (f.back && (!sp.alive || f.t > B.maxS * 3)) { b.fly = null; out.push({ type: 'catch', id: f.id, x: f.x, z: f.z, lost: true }); return out; }   // духа нет или не догнал - гаснет
+    const tx = f.back ? sp.x : w.x, tz = f.back ? sp.z : w.z, d = hyp(tx - f.x, tz - f.z), s = B.speed * dt, r = f.back ? B.catchR : 0;
+    if (d - r <= s) {
+      if (f.back) { b.fly = null; out.push({ type: 'catch', id: f.id, x: sp.x, z: sp.z }); }
+      else { f.x = tx; f.z = tz; f.back = true; const res = hit ? hit(f.id, B.hit) : false; out.push({ type: 'hit', id: f.id, res, x: tx, z: tz }); }
+    } else { f.x += (tx - f.x) / d * s; f.z += (tz - f.z) / d * s; }
+    return out;
+  }
+  if (live && near && !b.wind && b.cool <= 0) { b.wind = { id: near.id, t: 0 }; out.push({ type: 'wind', id: near.id, x: near.x, z: near.z }); }
+  return out;
+}
+
 // Что знают правила ночи (siege-rules.js) о духе: где он и как его ловить
 export function chaseInfo(sp, R = SPIRIT) {
   return sp && sp.alive && !sp.out ? { alive: true, x: sp.x, z: sp.z, ...R.chase } : null;

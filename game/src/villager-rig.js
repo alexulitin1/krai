@@ -456,6 +456,7 @@ export class Villager {
     this.ts = 1; this.loco = 0; this.pace = 0; this.tempo = 1;
     this.addFrom = null; this.addTo = null; this.addCur = null; this.addK = 1; this.saved = null;
     this.acc = 0; this.fc = 0;
+    this.back = false; this.pose = null;   // 28.11 бумеранг: back - клип ходьбы задом наперёд (пятится); pose(v, dt) - своя поза кодом поверх клипа (rig-poses.js)
     this.tools = opt.tools ?? false; this.tool = null; this.toolKind = ''; this.keep = '';   // keep - оружие в руках всегда (лук, копьё)
     this.prof = ''; this.outfit = []; this.spearMesh = null; this.oarMesh = null; this.boat = ''; this.boatT = 0; this.time = Math.random() * 10;
   }
@@ -537,11 +538,13 @@ export class Villager {
   rate() {
     if (!this.action) return;
     const k = this.loco ? Math.max(0.2, Math.min(3, this.pace / (this.loco * this.unit()))) : this.ts * this.tempo;
-    this.action.setEffectiveTimeScale(this.loco ? k * this.ts : k);
+    this.action.setEffectiveTimeScale((this.loco ? k * this.ts : k) * (this.loco && this.back ? -1 : 1));   // 28.11: пятится - тот же клип шага назад во времени
   }
   unit() { return this.root.scale.x * (this.root.parent ? this.root.parent.scale.x : 1); }   // во сколько раз житель больше файла (модель и её родитель)
   // v - скорость жителя по земле, единиц мира в секунду (в том же времени, что dt в update)
   setPace(v) { this.pace = v; if (this.loco) this.rate(); }
+  // 28.11 бумеранг: идёт спиной вперёд (дух отходит лицом к чудику). Клипа бега назад в файле нет - играем шаг и бег наоборот
+  setBack(on) { on = !!on; if (on !== this.back) { this.back = on; this.rate(); } }
   setTempo(k) { this.tempo = k; if (!this.loco) this.rate(); }
   // доворот костей поверх клипа: постоянная поза плюс доворот замены (плавно, вместе с переходом)
   applyAdd(dt) {
@@ -565,6 +568,7 @@ export class Villager {
     this.applyAdd(dt);
     this.time += dt;
     if (this.spearMesh) spearPose(this, dt);
+    if (this.pose) this.pose(this, dt);
     if (this.oarMesh) { this.boatT += dt; boatPose(this, this.boat, this.boatT); }
     if (this.hair) hairSway(this.hair, this.bones.Head, dt, this.time);
     if (this.cape) capeSway(this.cape, this, dt);

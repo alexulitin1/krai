@@ -19,7 +19,8 @@ import { height } from './terrain.js';
 import { landCost } from './locs-rules.js';
 import { createSacred } from './sacred.js';
 import { TOTEM_FAITH, ALTAR_FAITH, chiefGear, CHIEF_WEAR } from './life.js';   // Ж8: шары веры у тотема выключены; 27.11 вождь: убор и накидка вождя
-import { loadRig, makeVillager } from './villager-rig.js';   // 27.11 вождь: модель жителя и её клипы (idle, walk, run)
+import { loadRig, makeVillager, rigLib } from './villager-rig.js';   // 27.11 вождь: модель жителя и её клипы (idle, walk, run)
+import { throwPose, clipPose } from './rig-poses.js';   // 28.11 бумеранг: бросок - клип throw поверх шага и бега; нет клипа в файле - рукой кодом
 import { pad, touchDevice } from './mobile-input.js';   // джойстик телефона: направление и бег (на компьютере всегда нули)
 import { RING_FOCUS } from './plot-rings.js';   // яркость кружков мест ведёт дух (бриф 26.11 08:14)   // Магическое древо с оленем (sacred.js): хуки помечены "олень Древа"
 
@@ -129,7 +130,8 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
     return m;
   }
   const chief = { v: null, appear: 1, wasIn: false, clip: '' };
-  const ghostBody = CHIEF_ON ? ghostMat(hdr(0.55, 0.95, 1.35)) : null, ghostGear = CHIEF_ON ? ghostMat(hdr(1.25, 1.1, 0.95), CH.crownK) : null;   // убор и накидка - теплее и ярче тела
+  const ghostBody = CHIEF_ON ? ghostMat(hdr(0.55, 0.95, 1.35)) : null, ghostGear = CHIEF_ON ? ghostMat(hdr(1.25, 1.1, 0.95), CH.crownK) : null;
+  const ghostBoom = CHIEF_ON ? ghostMat(hdr(0.75, 1.2, 1.6), 2.4) : null;   // 28.11 бумеранг на спине и в руке: свет духа, середина плотнее (плоская деталь почти не даёт свечения краёв)   // убор и накидка - теплее и ярче тела
   if (CHIEF_ON) loadRig().then((lib) => {
     if (!lib) return;
     const v = makeVillager('peasant', { hat: false, tools: false, scale: 1, shadow: false });
@@ -140,6 +142,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
     for (const m of [crown, cape]) { m.castShadow = false; m.receiveShadow = false; m.renderOrder = 7; }
     v.play('idle', 0); chief.clip = 'idle'; v.update(0);
     body.add(v.root); chief.v = v;
+    if (BOOM) { v.pose = (vv) => { if (!clipPose(vv, throwClip(), bPose.tc, bPose.a)) throwPose(vv, bPose.a, bPose.u); }; carry = boomMesh(ghostBoom, 1); carryTo('back'); }   // 28.11 бумеранг: на спине, пока мирно
     shell.visible = false; smoke.visible = false;   // сгусток прячем: видны вождь, ядро-сердце и клочья
     core.position.y = CH.heart; core.scale.setScalar(CH.heartS);
     v.root.traverse((o) => { if (o.isMesh) { const gg = o.geometry; tris += (gg.index ? gg.index.count : gg.attributes.position.count) / 3; } });
@@ -152,6 +155,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
     chief.wasIn = !body.visible; chief.appear = Math.min(1, chief.appear + dt / CH.fadeS);
     const clip = sv < CH.idleV ? 'idle' : run ? 'run' : 'walk';
     if (clip !== chief.clip) { v.play(clip, 0.25); chief.clip = clip; }
+    v.setBack(backpedal);   // 28.11 бумеранг: отходит лицом к чудику - шаг и бег наоборот
     v.setPace(sv / Math.max(0.05, g.scale.x));   // villager-rig.js unit() видит только масштаб body (1), масштаб g - здесь
     if (body.visible) v.update(dt);
     const a = vis * chief.appear * Math.min(1, body.scale.x);   // body.scale < 1 - олень втягивает духа (sacred.js)
@@ -160,6 +164,102 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
   }
   // шум по вершинам: три волны по сфере с разными частотами и фазами - форма всё время перетекает
   const pos = shellGeo.attributes.position, col = shellGeo.attributes.color;
+  // ---------------------------------------------------------------- 28.11 бумеранг (правила - spirit-rules.js boomStep)
+  // Решение Лёши 28.11 10:01 и 10:05: дух сам кидает бумеранг в ближнего чудика (автоатака, вполсилы лучника), может на ходу,
+  // отходя спиной вперёд; бумеранг призрачный, как сам дух, в мирное время висит на спине.
+  // - на спине (кость Spine2, поверх накидки), пока рядом нет чудиков; чудик в дальности - в правой руке; SPIRIT.boom.calmS
+  //   секунд никого - снова на спине;
+  // - бросок: клип "Frisbee Throw" с Mixamo (прислал Лёша 10:16; в файле жителя - throw, только верх тела) поверх шага и
+  //   бега: за время замаха (SPIRIT.boom.windS) клип доходит до выброса руки, дальше доигрывает и уступает клипу хода.
+  //   Клипа в файле нет (сборка со старым файлом жителя) - замах и выброс руки кодом (rig-poses.js throwPose).
+  //   Бумеранг летит к чудику, вращаясь, и возвращается в руку;
+  // - форма - по модели бумеранга, которую показал Лёша (10:19): плавная дуга, длинное и короткое плечо, шире в сгибе,
+  //   скруглённые концы; собрана кодом (boomShape), сама модель в игру не идёт;
+  // - пока чудик в дальности, дух повёрнут к нему лицом; идёт от него - клип шага и бега играет наоборот (пятится);
+  // - попадание: искры, вспышка и вскрик чудика - как от стрелы (siege.js, событие shot).
+  // Выключатель - spirit-rules.js BOOM_ON (?boom=0 - как было). Звука броска нет: синтез звука не трогал
+  const BOOM = P.BOOM_ON, BM = SPIRIT.boom;
+  const bPose = { a: 0, u: 0, tc: 0 }; let bRel = -1, backpedal = false, carry = null, carryAt = '', bFlyT = 0;
+  // клип броска: lead - сколько секунд клипа до выброса проходит за замах, k - скорость клипа после выброса, after - сколько
+  // клипа доигрывает после выброса, out - за сколько рука возвращается к клипу хода
+  const THROW = { lead: 0.5, k: 1.2, after: 0.4, out: 0.3, inS: 0.1 };
+  const throwClip = () => { const L = rigLib(); return L && L.clips.throw ? L.clips.throw : null; };
+  const throwRel = () => { const L = rigLib(), m = L && L.meta.throw; return m && m.release ? m.release : 0.73; };
+  const BOOM_AT = { back: { bone: 'Spine2', p: [0.0, 0.035, -0.078], r: [Math.PI / 2, -1.05, 0], k: 1.45 }, hand: { bone: 'RightHand', p: [0, 0.035, 0.012], r: [Math.PI / 2, -0.6, 0], k: 1.2, grip: true }, flyK: 2.0, flyY: 0.42, spin: 26 };
+  // Форма бумеранга: осевая линия - дуга от конца короткого плеча через сгиб к концу длинного, ширина наибольшая в сгибе,
+  // концы скруглены; плашмя в плоскости XZ, середина масс - в начале координат (вокруг неё он вертится в полёте).
+  // grip - где его держит рука: на коротком плече, ближе к концу. Около 110 треугольников
+  const BOOM_SHAPE = { long: 0.12, short: 0.074, angle: 1.9, bulge: 0.014, half: 0.017, thin: 0.5, tip: 0.08, thick: 0.008, seg: 14 };
+  let boomGeo = null; const boomGrip = new THREE.Vector3();
+  function boomShape() {
+    const Q = BOOM_SHAPE, A = [Math.cos(Q.angle) * Q.short, Math.sin(Q.angle) * Q.short], B = [Q.long, 0], C = [-Q.bulge, -Q.bulge];
+    const at = (t) => [(1 - t) * (1 - t) * A[0] + 2 * t * (1 - t) * C[0] + t * t * B[0], (1 - t) * (1 - t) * A[1] + 2 * t * (1 - t) * C[1] + t * t * B[1]];
+    const L = [], R = [];
+    for (let i = 0; i <= Q.seg; i++) {
+      const t = i / Q.seg, p = at(t), p0 = at(Math.max(0, t - 0.01)), p1 = at(Math.min(1, t + 0.01)), dx = p1[0] - p0[0], dy = p1[1] - p0[1], l = Math.hypot(dx, dy) || 1;
+      const round = Math.sqrt(Math.min(1, t / Q.tip, (1 - t) / Q.tip)), h = Q.half * (Q.thin + (1 - Q.thin) * Math.exp(-(((t - 0.4) / 0.3) ** 2))) * Math.max(0.12, round);
+      L.push(new THREE.Vector2(p[0] - dy / l * h, p[1] + dx / l * h)); R.push(new THREE.Vector2(p[0] + dy / l * h, p[1] - dx / l * h));
+    }
+    const geo = new THREE.ExtrudeGeometry(new THREE.Shape([...L, ...R.reverse()]), { depth: Q.thick, bevelEnabled: false, steps: 1, curveSegments: 1 });
+    geo.translate(0, 0, -Q.thick / 2).rotateX(-Math.PI / 2); geo.computeBoundingBox();
+    const c = at(0.45), g = at(0.14); geo.translate(-c[0], 0, c[1]); boomGrip.set(g[0] - c[0], 0, -(g[1] - c[1]));   // после поворота y чертежа -> -z
+    return geo;
+  }
+  function boomMesh(mat, k) {
+    boomGeo = boomGeo || boomShape();
+    const o = new THREE.Group(), m = new THREE.Mesh(boomGeo, mat); m.castShadow = false; m.receiveShadow = false; m.renderOrder = 7; o.add(m); o.userData.m = m;
+    o.scale.setScalar(k); return o;
+  }
+  function carryTo(where) {
+    const v = chief.v, A = BOOM_AT[where]; if (!v || !carry || !v.bones[A.bone]) return;
+    v.bones[A.bone].add(carry); carry.position.set(...A.p); carry.rotation.set(...A.r); carry.scale.setScalar(A.k); carryAt = where;
+    const m = carry.userData.m; if (A.grip) m.position.copy(boomGrip).multiplyScalar(-1); else m.position.set(0, 0, 0);   // в руке - держит за короткое плечо
+  }
+  const matBoom = new THREE.MeshBasicMaterial({ color: hdr(0.9, 1.5, 2.0), transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending });
+  const flyM = boomMesh(matBoom, BOOM_AT.flyK); flyM.visible = false; world.add(flyM);
+  const flyGlowMat = new THREE.MeshBasicMaterial({ map: ctx.texDot, color: hdr(0.5, 0.85, 1.2), transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending });
+  // слабый отсвет на земле под летящим бумерангом. Дальность броска и цель никак не выделяются (Лёша 28.11 10:24)
+  const flyGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 0.45).rotateX(-Math.PI / 2), flyGlowMat); flyGlow.renderOrder = 6; flyGlow.visible = false; world.add(flyGlow);
+  const boomHit = (id, k) => SR.hitWalker(SG, id, SR.RULES, k);
+  const boomStat = { thrown: 0, hits: 0, kills: 0 };
+  function boomFrame(dt) {
+    if (!BOOM) return;
+    const inDeer = !!(sacred && sacred.ridden());
+    for (const ev of P.boomStep(sp, dt, SG.walkers, boomHit, SPIRIT, !inDeer)) {
+      if (ev.type === 'throw') { bRel = 0; boomStat.thrown++; }
+      else if (ev.type === 'hit') {
+        boomStat.hits++; if (ev.res === 'dead') boomStat.kills++;
+        const hy = Math.max(height(ev.x, ev.z), 0) + 0.45; for (let i = 0; i < (ev.res === 'dead' ? 14 : 7); i++) fx.spark(ev.x, hy, ev.z, 1.2, 1.9, 2.6);
+      }
+    }
+    const b = sp.boom, f = b.fly;
+    // поза броска: замах - пока правила целятся (wind): клип идёт к выбросу руки; после броска - доигрывает и уступает клипу хода
+    const rel = throwRel(); let aT = 0;
+    if (b.wind) { const p = Math.min(1, b.wind.t / BM.windS); aT = 1; bPose.u = 0; bPose.tc = rel - THROW.lead * (1 - p); bRel = -1; }
+    else if (bRel >= 0) { bRel += dt; bPose.u = Math.min(1, bRel / 0.1); bPose.tc = rel + bRel * THROW.k; const hold = THROW.after / THROW.k; aT = bRel < hold ? 1 : Math.max(0, 1 - (bRel - hold) / THROW.out); if (aT <= 0) bRel = -1; }
+    bPose.a = aT > bPose.a ? Math.min(aT, bPose.a + dt / THROW.inS) : aT < bPose.a && bRel < 0 ? Math.max(aT, bPose.a - dt / 0.15) : aT;   // входит за inS; сорванный замах опускается за 0.15 с
+    // в полёте
+    flyM.visible = flyGlow.visible = !!f;
+    if (f) {
+      bFlyT += dt; const fy = Math.max(height(f.x, f.z), 0);
+      flyM.position.set(f.x, fy + BOOM_AT.flyY, f.z); flyM.rotation.y -= dt * BOOM_AT.spin; flyM.scale.setScalar(1.2 + (BOOM_AT.flyK - 1.2) * Math.min(1, bFlyT / 0.12));
+      flyGlow.position.set(f.x, fy + 0.04, f.z);
+    } else bFlyT = 0;
+    // в руке или на спине
+    if (carry) { const where = b.calm >= BM.calmS ? 'back' : 'hand'; if (where !== carryAt) carryTo(where); carry.visible = !f; }
+    // для снимков и подбора (tools): __dbg.spirit.boomForce = { a, u, at } - держать позу броска и место бумеранга
+    const q = dbg.boomForce; if (q) { if (q.a !== undefined) { bPose.a = q.a; bPose.u = q.u || 0; if (q.tc !== undefined) bPose.tc = q.tc; } if (q.at && carry) { carryTo(q.at); carry.visible = true; } }
+  }
+  // куда смотрит дух: по ходу; чудик в дальности бумеранга - на него (и тогда от него дух пятится)
+  function boomLook(sv) {
+    backpedal = false;
+    const b = BOOM && sp.boom, w = b && b.face && body.visible ? SG.walkers.find((q) => q.id === b.face) : null;
+    if (!w) return face;
+    const a = Math.atan2(w.x - sp.x, w.z - sp.z);
+    backpedal = sv > 0.05 && sp.vx * Math.sin(a) + sp.vz * Math.cos(a) < -0.3 * sv;
+    return a;
+  }
+
   function morph(t, k) {
     for (let i = 0; i < nV; i++) {
       const x = base[i * 3], y = base[i * 3 + 1], z = base[i * 3 + 2];
@@ -914,12 +1014,14 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
       }
       underpay(dt);
     } else { cur = null; sp.press = null; }
+    boomFrame(dt);   // 28.11 бумеранг: автоатака духа
     pendStep(dt);
     focusStep(dt);
     // картинка духа: перетекает, тянется по ходу, кольцо огоньков - кошелёк
     const y = Math.max(height(sp.x, sp.z), 0), sv = hyp(sp.vx, sp.vz), out = sp.out ? 0.25 : 1;
     g.position.set(sp.x, y + 0.12 + Math.sin(time * 2.2) * 0.05, sp.z);
-    g.rotation.y += (((face - g.rotation.y + Math.PI) % TAU + TAU) % TAU - Math.PI) * Math.min(1, dt * 8);
+    const look = boomLook(sv);   // 28.11 бумеранг: лицом к чудику в дальности, иначе по ходу
+    g.rotation.y += (((look - g.rotation.y + Math.PI) % TAU + TAU) % TAU - Math.PI) * Math.min(1, dt * 8);
     // 27.11 вождь: стоит на земле (ноги по клипу, без парения и наклона сгустка); сгусток не считаем
     const chiefOn = CHIEF_ON && chief.v && chiefStep(dt, sv, sp.running, out);
     if (chiefOn) { g.position.y = y; body.rotation.x = 0; for (const U of ghostU) U.gRim.value = CH.rim * (U === ghostU[1] ? CH.crownK : 1); }
@@ -972,7 +1074,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
 
   // ---------------------------------------------------------------- ручки (window.__dbg.spirit) для бота и снимков
   const dbg = {
-    sp, SPIRIT, freeCam: false, get tris() { return tris; }, bought: [], drops: 0, fellBack: 0, noHome: 0, bedsAll: false, beds: () => bedPool.filter((p) => !p.e.hidden).map((p) => p.t), tribB: 0, onbStep: null, learn: () => ({ ...learn }), moveHint: () => (moveEl.hidden ? '' : moveEl.textContent), tribs: () => tribPool.filter((p) => !p.e.hidden).map((p) => +p.t), slotIcon: () => { const e = hintEl.hidden ? null : hintEl.querySelector('.sp-what'); return e ? e.dataset.ico : null; },   /* 27.11 UI: дань забрана у построек (раз), шаг онбординга, монетки над данью, значок над кружками */ hits: 0, took: 0, picked: 0, lost: 0, outs: 0, deadAt: null,
+    sp, SPIRIT, freeCam: false, boomForce: null, boom: boomStat, boomAt: BOOM_AT, boomShapeQ: BOOM_SHAPE, throwQ: THROW, throwClip: () => { const c = throwClip(); return c ? { duration: c.duration, tracks: c.tracks.length, release: throwRel() } : null; }, boomView: () => ({ fly: flyM.visible, carry: carry ? carryAt : '', carryOn: !!(carry && carry.visible), backpedal, pose: { ...bPose } }), get tris() { return tris; }, bought: [], drops: 0, fellBack: 0, noHome: 0, bedsAll: false, beds: () => bedPool.filter((p) => !p.e.hidden).map((p) => p.t), tribB: 0, onbStep: null, learn: () => ({ ...learn }), moveHint: () => (moveEl.hidden ? '' : moveEl.textContent), tribs: () => tribPool.filter((p) => !p.e.hidden).map((p) => +p.t), slotIcon: () => { const e = hintEl.hidden ? null : hintEl.querySelector('.sp-what'); return e ? e.dataset.ico : null; },   /* 27.11 UI: дань забрана у построек (раз), шаг онбординга, монетки над данью, значок над кружками */ hits: 0, took: 0, picked: 0, lost: 0, outs: 0, deadAt: null,
     seek: (x, z, r = 0.2, run = false) => { Object.assign(seek, { on: true, x, z, r, run }); },
     stop: () => { seek.on = false; },
     hold: (v) => { if (v) P.pressDown(sp); else release(); },

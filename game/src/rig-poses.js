@@ -96,6 +96,60 @@ function grip(v, fore, hand, finger, side) {
 const FIST = 0.03, _fy = new THREE.Vector3();
 function fist(hand, out) { hand.getWorldPosition(out); _fy.setFromMatrixColumn(hand.matrixWorld, 1).normalize(); return out.addScaledVector(_fy, FIST * hand.matrixWorld.getMaxScaleOnAxis()); }
 
+// ---------- бросок бумеранга (28.11, дух-вождь) ----------
+// Клипа броска в файле нет: правая рука решателем идёт из-за плеча (замах) вперёд (бросок), корпус доворачивается следом.
+// a - вес позы 0..1 (0 - чистый клип: шаг, бег), u - 0 замах .. 1 рука выброшена вперёд.
+// Точки кисти - в координатах корня модели от бёдер (смотрит на +Z, правая рука на -X), как у копья
+export const THROW = { back: new THREE.Vector3(-0.085, 0.21, -0.045), fwd: new THREE.Vector3(-0.01, 0.15, 0.17), pole: new THREE.Vector3(-0.8, -0.5, -0.2), turn: 0.45 };
+if (typeof window !== 'undefined') window.__throwPose = THROW;   // для подбора по снимкам
+const _tq1 = new THREE.Quaternion(), _tq2 = new THREE.Quaternion();
+export function throwPose(v, a, u) {
+  if (!(a > 0.001)) return;
+  const B = v.bones, root = v.root;
+  twist(v, B.Spine1, 0.1 * u * a, (-THROW.turn + u * THROW.turn * 1.7) * a, 0);
+  root.updateMatrixWorld(true);
+  B.Hips.getWorldPosition(_h); root.worldToLocal(_h);
+  _r.copy(THROW.back).lerp(THROW.fwd, u).add(_h); _pR.copy(_r).applyMatrix4(root.matrixWorld);
+  _m.extractRotation(root.matrixWorld);
+  _tq1.copy(B.RightArm.quaternion); _tq2.copy(B.RightForeArm.quaternion);
+  ik2(v, B.RightArm, B.RightForeArm, B.RightHand, _pR, _d1.copy(THROW.pole).applyMatrix4(_m).normalize().clone());
+  if (a < 0.999) {   // неполный вес: между позой клипа и позой броска
+    const qa = B.RightArm.quaternion.clone(), qf = B.RightForeArm.quaternion.clone();
+    B.RightArm.quaternion.copy(_tq1).slerp(qa, a); B.RightForeArm.quaternion.copy(_tq2).slerp(qf, a); B.RightArm.updateMatrixWorld(true);
+  }
+}
+
+// ---------- поза из клипа поверх другого клипа (28.11 бумеранг) ----------
+// Бросок - клип "Frisbee Throw" (Mixamo, прислал Лёша 28.11 10:16), в файле жителя он лежит как throw: только верх тела
+// (спина, шея, голова, руки, пальцы), только повороты. Микшер два клипа на одной кости смешал бы пополам, поэтому клип
+// не играется микшером: его повороты в момент t ставятся на кости поверх шага или бега с весом a (ноги остаются за бегом).
+// clip - THREE.AnimationClip, t - время клипа, a - вес 0..1. Возвращает false, если клипа нет (тогда - throwPose кодом)
+// Бёдра клипа на кости не ставятся (ноги - за бегом), но бросок идёт всем корпусом: в клипе бёдра разворачивают тело боком
+// к цели. Поэтому поворот бёдер клипа переносится на первую кость спины: спина встаёт так, как стояла бы при бёдрах клипа,
+// какими бы ни были бёдра сейчас (q спины = обратный(бёдра сейчас) * бёдра клипа * спина клипа)
+const _cq = [0, 0, 0, 1], _hq = new THREE.Quaternion(), _sq = new THREE.Quaternion();
+function trackAt(tr, t, out) {
+  const T = tr.times, V = tr.values, n = T.length; if (n < 2) return out.fromArray(V, 0);
+  let i = Math.max(0, Math.min(n - 2, Math.floor((t - T[0]) / (T[n - 1] - T[0]) * (n - 1))));
+  while (i > 0 && T[i] > t) i--; while (i < n - 2 && T[i + 1] < t) i++;
+  const f = Math.max(0, Math.min(1, (t - T[i]) / (T[i + 1] - T[i])));
+  THREE.Quaternion.slerpFlat(_cq, 0, V, i * 4, V, i * 4 + 4, f); return out.fromArray(_cq);
+}
+const boneOf = (tr) => { const dot = tr.name.lastIndexOf('.'); return tr.name.slice(dot + 1) === 'quaternion' ? tr.name.slice(0, dot).replace('mixamorig', '') : ''; };
+export function clipPose(v, clip, t, a) {
+  if (!clip) return false;
+  if (!(a > 0.001)) return true;
+  const hips = clip.tracks.find((tr) => boneOf(tr) === 'Hips');
+  for (const tr of clip.tracks) {
+    const name = boneOf(tr); if (!name || name === 'Hips') continue;
+    const bone = v.bones[name]; if (!bone) continue;
+    trackAt(tr, t, _sq);
+    if (name === 'Spine' && hips && v.bones.Hips) _sq.premultiply(trackAt(hips, t, _hq)).premultiply(_hq.copy(v.bones.Hips.quaternion).invert());
+    keep(v, bone); bone.quaternion.slerp(_sq, a);
+  }
+  return true;
+}
+
 // ---------- лодка: гребля и острога (пункт 25) ----------
 // Рыбак сидит в лодке (клип sit без стула - бёдра опускаем на банку). Гребля: весло двумя руками, лопасть с одного борта
 // по кругу (вперёд над водой - назад в воде). Острога: замах над головой и удар вниз за борт.

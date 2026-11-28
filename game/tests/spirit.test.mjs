@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import * as P from '../src/spirit-rules.js';
 import * as SR from '../src/siege-rules.js';
 import * as E from '../src/econ-rules.js';
+import * as DRt from '../src/defense-rules.js';
 
 const { SPIRIT } = P;
 let passed = 0, failed = 0;
@@ -169,6 +170,61 @@ test('день с духом: удар чудика по жителю с инс�
   const S = E.createState({ plots: PLOTS, lands: { village: true }, camps: [{ key: 'village', n: 2, x: 8, z: 8 }] }); S.spirit = true;
   const p = S.people[0]; p.role = 'guard'; p.tool = 'bow';
   const loot = E.nightHit(S, { p: p.id }); assert.equal(loot.tool, 'bow'); assert.equal(p.kind, 'tramp');
+});
+
+// ---------------------------------------------------------------- бумеранг (28.11)
+const walker = (id, x, z, state = 'in') => ({ id, x, z, state, hits: 0 });
+const boomRun = (sp, ws, sec, hit, on = true) => { const ev = []; for (let t = 0; t < sec - 1e-9; t += DT) ev.push(...P.boomStep(sp, DT, ws, hit, SPIRIT, on)); return ev; };
+test('бумеранг, числа: вполсилы лучника, бросок раз в 2.5 с (как выстрел лучника), дальность 3.0 меньше лучника с земли', () => {
+  assert.equal(P.BOOM_ON, true);
+  assert.deepEqual([SPIRIT.boom.hit, SPIRIT.boom.every, SPIRIT.boom.range], [0.5, 2.5, 3]);
+  assert.equal(SPIRIT.boom.every, DRt.RULES.reload); assert.ok(SPIRIT.boom.range < DRt.RULES.range);
+  assert.ok(2 * SPIRIT.boom.range / SPIRIT.boom.speed + SPIRIT.boom.windS < SPIRIT.boom.every, 'успевает вернуться до следующего броска');
+});
+test('бумеранг: кидает в ближнего в дальности, попадает раз, возвращается; дальше 3.0 - не кидает', () => {
+  const sp = spirit(), hits = [], ws = [walker(1, 2.5, 0), walker(2, 1.5, 0), walker(3, 0, 5)];
+  const ev = boomRun(sp, ws, 2.4, (id, k) => { hits.push([id, k]); return 'hit'; });
+  assert.deepEqual(ev.map((e) => e.type), ['wind', 'throw', 'hit', 'catch']);
+  assert.deepEqual(hits, [[2, 0.5]], 'ближний, вполсилы');
+  assert.equal(sp.boom.fly, null);
+  const far = spirit(); assert.deepEqual(boomRun(far, [walker(3, 0, 3.2)], 3, () => 'hit'), []); assert.ok(far.boom.calm > 2.9);
+});
+test('бумеранг: бросок раз в 2.5 с; обычного чудика (2 попадания лучника) валят 4 броска, большого (3) - 6', () => {
+  for (const [big, n] of [[false, 4], [true, 6]]) {
+    const S = SR.createState([0, Math.PI]), w = { id: 7, x: 2, z: 0, state: 'in', hits: 0, need: big ? SR.RULES.hitsBig : 0, loot: null }; S.walkers.push(w);
+    const sp = spirit(), hit = (id, k) => SR.hitWalker(S, id, SR.RULES, k);
+    const ev = boomRun(sp, S.walkers, 2.5 * n, hit), th = ev.filter((e) => e.type === 'throw'), hh = ev.filter((e) => e.type === 'hit');
+    assert.equal(th.length, n, 'бросков ' + th.length); assert.equal(hh.length, n);
+    assert.deepEqual(hh.map((e) => e.res), [...Array(n - 1).fill('hit'), 'dead']); assert.equal(w.state, 'dead');
+    assert.deepEqual(boomRun(sp, S.walkers, 3, hit).filter((e) => e.type === 'throw'), [], 'в убитого не кидает');
+  }
+});
+test('бумеранг: попадание лучника по-прежнему целое - два убивают', () => {
+  const S = SR.createState([0, Math.PI]), w = { id: 1, x: 2, z: 0, state: 'in', hits: 0, need: 0, loot: null }; S.walkers.push(w);
+  assert.equal(SR.hitWalker(S, 1), 'hit'); assert.equal(w.hits, 1); assert.equal(SR.hitWalker(S, 1), 'dead');
+});
+test('бумеранг: кидает на бегу, догоняет убегающего духа; ход духа не меняется', () => {
+  const a = spirit(), b = spirit(), ws = [walker(1, -2, 0)], ev = [];
+  for (let t = 0; t < 2 - 1e-9; t += DT) { P.move(a, 1, 0, true, DT); P.move(b, 1, 0, true, DT); ev.push(...P.boomStep(a, DT, ws, () => 'hit')); }
+  assert.deepEqual(ev.map((e) => e.type), ['wind', 'throw', 'hit', 'catch']); assert.equal(a.x, b.x, 'бег тот же');
+});
+test('бумеранг: цель пропала в полёте - возвращается без попадания; на замахе - бросок не тратится', () => {
+  const sp = spirit(), ws = [walker(1, 3, 0)]; let n = 0;
+  const ev = []; for (let t = 0; t < 2; t += DT) { const e = P.boomStep(sp, DT, ws, () => { n++; return 'hit'; }); ev.push(...e); if (e.some((q) => q.type === 'throw')) ws[0].state = 'dive'; }
+  assert.deepEqual(ev.map((e) => e.type), ['wind', 'throw', 'catch']); assert.equal(n, 0);
+  const s2 = spirit(), w2 = [walker(1, 2, 0)]; P.boomStep(s2, DT, w2, null); assert.ok(s2.boom.wind); w2[0].state = 'dead'; P.boomStep(s2, DT, w2, null);
+  assert.equal(s2.boom.wind, null); assert.equal(s2.boom.cool, 0);
+});
+test('бумеранг: защитника логова и вылезающего не трогает; погасший и мёртвый дух, дух в олене - не кидают', () => {
+  for (const st of ['defend', 'emerge', 'dive', 'dead', 'gone']) assert.deepEqual(boomRun(spirit(), [walker(1, 1, 0, st)], 1, () => 'hit'), [], st);
+  const out = spirit(); out.out = true; assert.deepEqual(boomRun(out, [walker(1, 1, 0)], 1, () => 'hit'), []);
+  const dead = spirit(); dead.alive = false; assert.deepEqual(boomRun(dead, [walker(1, 1, 0)], 1, () => 'hit'), []);
+  assert.deepEqual(boomRun(spirit(), [walker(1, 1, 0)], 1, () => 'hit', false), [], 'в олене');
+});
+test('бумеранг: face - ближний в дальности (дух смотрит на него); никого 3 с - calm, бумеранг на спину', () => {
+  const sp = spirit(), ws = [walker(1, 2, 0), walker(2, 0, 1)];
+  P.boomStep(sp, DT, ws, null); assert.equal(sp.boom.face, 2); assert.equal(sp.boom.calm, 0);
+  ws.length = 0; boomRun(sp, ws, 4, null); assert.equal(sp.boom.face, 0); assert.ok(sp.boom.calm >= SPIRIT.boom.calmS);
 });
 
 console.log(`\n${passed} прошло, ${failed} упало`);

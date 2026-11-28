@@ -453,9 +453,10 @@ export function spawn(S, lane, route, { lair = '', sea = true, big = false } = {
   return w;
 }
 // Попадание сторожа (правило 35): третье убивает. Стреляют сторожа и отряд в походе (defense-rules.js)
-export function hitWalker(S, id, R = RULES) {
+// 28.11 бумеранг: k - сила попадания в долях попадания лучника (бумеранг духа - 0.5, spirit-rules.js SPIRIT.boom.hit); по умолчанию 1 - как было
+export function hitWalker(S, id, R = RULES, k = 1) {
   const w = S.walkers.find((q) => q.id === id); if (!w || ['gone', 'dead', 'burn', 'sink', 'dive', 'emerge'].includes(w.state)) return false;
-  w.hits++; S.events.push({ type: 'shot', id, hits: w.hits });
+  w.hits += k; S.events.push({ type: 'shot', id, hits: w.hits });
   if (w.hits >= (w.need || R.hitsToKill)) { die(S, w, 'dead'); return 'dead'; }   // need - своя прочность (защитник логова)
   return 'hit';
 }
