@@ -115,8 +115,8 @@ export function createSacred(ctx, api) {
   let matDeer = null; stag.root.traverse((o) => { if (o.isMesh && o.material && o.material.emissive && !matDeer) matDeer = o.material; });
   // тест руками 3, п. 8: дух входит в оленя - сгусток исчезает, олень светится материей духа. Оболочка: та же скин-сетка оленя,
   // раздутая по нормалям, рисуется изнанкой и складывается со светом (как оболочка духа, spirit.js matShell) - светящийся контур
-  // тела; плюс тело оленя светится голубым сильнее. INSIDE = false - как было: сгусток сидит на спине оленя
-  const INSIDE = true, deerEmi = matDeer ? matDeer.emissive.clone() : null, spiritEmi = new THREE.Color(0x9fdcff);
+  // тела; плюс тело оленя светится голубым сильнее. 28.11 Лёша: INSIDE = false - дух садится на спину оленя, не вселяется
+  const INSIDE = false, deerEmi = matDeer ? matDeer.emissive.clone() : null, spiritEmi = new THREE.Color(0x9fdcff);
   const auraMat = new THREE.MeshBasicMaterial({ color: hdr(0.55, 0.95, 1.35), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.BackSide });
   auraMat.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n#ifdef USE_SKINNING\ntransformed += normalize(objectNormal) * ' + (0.022 * 1.1 / SACRED.scale).toFixed(4) + ';\n#endif'); };
   let aura = null;
