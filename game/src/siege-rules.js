@@ -52,13 +52,14 @@ export const RULES = {
   // волна логова в ночь N (со второй): (начало + рост x (N - 1)) x raidK. [перенос Kingdom: рост по ночам линейный, как кривая
   // мелких жадных 2-3-3-4-4-5; было: большое 2 + 2(N-1), на суше 2 + N/3, под водой 1 + N/4]. ramp - разгон: ночи 2, 3, 4 идут
   // в 0.4, 0.65, 0.85 силы (в Kingdom первые 5 дней на острове волна растёт от 0.2 до 1.0)
-  wave: { first: 1, big: [1, 1.6], land: [2, 1 / 3], sea: [1, 0.25], ramp: [0.4, 0.65, 0.85] },
+  // 28.11 Лёша ("челленджа нет, 6-7 лучников выносят всех"): рост наземного логова 2/3 за ночь (было 1/3)
+  wave: { first: 1, big: [1, 1.6], land: [2, 2 / 3], sea: [1, 0.25], ramp: [0.4, 0.65, 0.85] },
   spawnS: 50,          // логова начинают выпускать чудиков в первые 50 с ночи (правило 33)
   // [перенос Kingdom] волна выходит из портала за 10 с из 75 с ночи: у нас логово выпускает своих пачкой за burstS
-  burstS: 12,
+  burstS: 5,           // 28.11: пачка за 5 с (было 12) - приходят кучей, лучники не выбивают по одному
   // [перенос Kingdom; было 0.45 - как житель] жадный идёт 2.0 при беге жителя 1.6-1.8 и галопе 3.6: быстрее бегущего
   // жителя (0.70), вдвое медленнее бега духа (1.5)
-  speed: 0.75,
+  speed: 0.9,          // 28.11: 0.9 (было 0.75) - быстрее бегущего жителя, опоздавшему не убежать
   fleeSpeed: 1.0,      // бег на рассвете [было 0.9]
   // [перенос Kingdom] жадный с добычей уходит 4.0 - быстрее галопа 3.6: у нас с добычей 1.6 при беге духа 1.5. 0 - как шёл
   lootSpeed: 1.6,
@@ -118,6 +119,13 @@ export const RULES = {
   // нет - гонится за духом, как раньше. villR [взял пока] - чуть больше дальности, с которой чудик хватает монету (grabR 1.4).
   // 0 - как было (гонящийся жителей не трогает)
   villR: 1.8,
+  // 28.11 Лёша ("девка не успела в ворота, а черти её заигнорили"): опоздавший житель снаружи - цель. Чудик снаружи (не
+  // прошедший ворота) видит жителя не на посту в lateR от себя, без стены между ними, - сходит с дороги и бежит к нему; удар -
+  // по hitSteps (инструмент, потом вера и в бродяги). Потерял - назад на дорогу (returnToRoad). 0 - как было (только у дороги)
+  lateR: 5,
+  // 28.11 громила: с ночи from каждое наземное логово в набеге выпускает первым громилу (входит в счёт волны): держит hits
+  // попаданий, идёт в spK скорости, колотит ворота за bang чудиков. Принимает стрелы, пока мелкие прорываются. null - как было
+  brute: { from: 4, hits: 5, spK: 0.7, bang: 2 },
 };
 
 const TAU = Math.PI * 2;
@@ -181,7 +189,8 @@ export function planNight(S, N, R = RULES) {
     const n = S.revenge === N && revengeLairs(S).includes(l) ? Math.round(lairCount(l, N, R) * R.revengeK) : lairCount(l, N, R);   // месть - x revengeK
     // логово выпускает своих пачкой: начало - в первые spawnS секунд, вся пачка - за burstS (перенос Kingdom)
     const b = Math.min(R.burstS, R.spawnS), t0 = r() * (R.spawnS - b);
-    for (let k = 0; k < n; k++) q.push({ t: t0 + r() * b, lane: l.roads[k % l.roads.length], lair: l.key });   // две дороги - делит поровну
+    const brute = !!R.brute && l.land && !l.big && N >= R.brute.from;   // 28.11 громила - первым, впереди пачки
+    for (let k = 0; k < n; k++) q.push({ t: brute && k === 0 ? t0 : t0 + r() * b, lane: l.roads[k % l.roads.length], lair: l.key, ...(brute && k === 0 ? { brute: true } : {}) });   // две дороги - делит поровну
   }
   return q.sort((a, b) => a.t - b.t);
 }
@@ -445,11 +454,12 @@ export function dawn(S, R = RULES) {
 function setState(S, w, st) { w.state = st; w.t = 0; S.events.push({ type: 'state', id: w.id, state: st }); }
 // Выпустить чудика с дороги lane. route - маршрут на сейчас; lair - логово; sea - выходит из моря.
 // Маршрут запоминается: землю подняли ночью - чудик идёт, как шёл.
-export function spawn(S, lane, route, { lair = '', sea = true, big = false } = {}, R = RULES) {
+export function spawn(S, lane, route, { lair = '', sea = true, big = false, brute = false } = {}, R = RULES) {
   const w = { id: S.nextId++, lane, lair, sea, big, oneTrip: sea && !big, look: sea ? 'water' : 'forest', route, d: 0, x: route.exit[0], z: route.exit[1], free: false, backD: 0,
     side: route.side !== undefined ? route.side : S.sideOf[lane], need: big ? R.hitsBig : 0,
     state: 'emerge', t: 0, loot: null, hits: 0, speed: R.speed, passed: route.ring < 0, banged: false, tgt: null, retT: 0, trips: 0, noReturn: false, seed: S.nextId * 7 + S.night };
-  S.walkers.push(w); S.came++; S.events.push({ type: 'spawn', id: w.id, lane, lair });
+  if (brute && R.brute) { w.brute = true; w.need = R.brute.hits; w.spK = R.brute.spK; }   // 28.11 громила
+  S.walkers.push(w); S.came++; S.events.push({ type: 'spawn', id: w.id, lane, lair, brute: !!w.brute });
   return w;
 }
 // Попадание сторожа (правило 35): третье убивает. Стреляют сторожа и отряд в походе (defense-rules.js)
@@ -552,7 +562,7 @@ export function step(S, dt, env = {}, R = RULES) {
     while (S.queue.length && S.queue[0].t - R.emergeS <= S.nightT) {
       const q = S.queue.shift(), l = S.lairs.find((x) => x.key === q.lair) || { land: false, big: false };
       const fromLair = !l.big && l.land, route = env.routes ? env.routes(q.lane, fromLair) : null;
-      if (route) spawn(S, q.lane, route, { lair: q.lair, sea: !fromLair, big: l.big }, R);
+      if (route) spawn(S, q.lane, route, { lair: q.lair, sea: !fromLair, big: l.big, brute: !!q.brute }, R);
     }
   } else if (S.dawnT >= 0) S.dawnT += dt;
   const list = env.targets ? env.targets() : [];
@@ -625,7 +635,7 @@ const _pt = { x: 0, z: 0, dx: 0, dz: 1 };
 function place(w) { if (!w.free) { pointAt(w.route, w.d, _pt); w.x = _pt.x; w.z = _pt.z; } }
 // двигаться напрямую к точке; true - дошёл (на r)
 function moveTo(w, x, z, r, dt) {
-  const dx = x - w.x, dz = z - w.z, d = Math.hypot(dx, dz), s = w.speed * dt;
+  const dx = x - w.x, dz = z - w.z, d = Math.hypot(dx, dz), s = w.speed * (w.spK || 1) * dt;
   if (d <= r + 1e-9) return true;
   const go = Math.min(d - r, s); w.x += dx / d * go; w.z += dz / d * go;
   return d - go <= r + 1e-9;
@@ -637,7 +647,7 @@ function moveOut(w, dt) {
     if (moveTo(w, _pt.x, _pt.z, 0.02, dt)) { w.free = false; w.d = w.backD; }
     return false;
   }
-  w.d -= w.speed * dt; if (w.d <= 0) { w.d = 0; place(w); return true; }
+  w.d -= w.speed * (w.spK || 1) * dt; if (w.d <= 0) { w.d = 0; place(w); return true; }
   place(w); return false;
 }
 // Б4: шаг вне дороги (free) не проходит сквозь стену. Пересёк построенный участок вне проёма (или закрытые ворота) -
@@ -661,7 +671,7 @@ function walkStep(S, w, dt, list, env, R, bangers) {
   if (st === 'dive') { if (w.t >= (w.fled ? R.diveRunS : R.diveS)) { setState(S, w, 'gone'); S.events.push({ type: 'gone', id: w.id }); } return; }
   if (st === 'dead') { if (w.t >= R.deadS) setState(S, w, 'gone'); return; }
   if (st === 'burn') { if (w.t >= R.burnS) setState(S, w, 'gone'); return; }
-  if (st === 'bang') { if (sees(w, env.spirit && env.spirit(), R)) { setState(S, w, 'in'); return; } const k = sideW(S, w); bangers.set(k, (bangers.get(k) || 0) + 1); return; }
+  if (st === 'bang') { if (sees(w, env.spirit && env.spirit(), R)) { setState(S, w, 'in'); return; } const k = sideW(S, w); bangers.set(k, (bangers.get(k) || 0) + (w.brute && R.brute ? R.brute.bang : 1)); return; }
   if (st === 'grab' || st === 'hit') {
     const sp = w.tgt && w.tgt.kind === 'spirit' && env.spirit ? env.spirit() : null;
     if (w.t < (st === 'grab' ? R.grabS : sp ? sp.windup : R.hitS)) return;
@@ -709,11 +719,12 @@ function walkStep(S, w, dt, list, env, R, bangers) {
   if (w.stunT > 0) { w.stunT -= dt; return; }   // оглушён после удара по духу
   w.retT -= dt;
   if (env.spirit && spiritStep(S, w, env.spirit(), dt, R, list, env)) return;
+  if (!env.spirit && (lateChase(S, w, list, dt, R) || returnToRoad(w, dt))) return;   // 28.11 опоздавший (без духа - проверки)
   if (!w.passed) {
     // снаружи: по дороге к ближайшей добыче на пути или к воротам своей стороны
     if (!w.tgt || w.retT <= 0) { w.tgt = outsideTarget(S, w, list, R); w.retT = R.retargetS; }
     const stop = w.route.ring - R.gateGap, goal = w.tgt ? Math.min(w.tgt.d, stop) : stop;
-    w.d = Math.min(goal, w.d + w.speed * dt); place(w);
+    w.d = Math.min(goal, w.d + w.speed * (w.spK || 1) * dt); place(w);
     if (w.tgt && w.d >= w.tgt.d - 1e-6) {
       if (!stillThere(S, w.tgt, list)) { w.tgt = null; w.retT = 0; return; }
       setState(S, w, w.tgt.kind === 'person' || w.tgt.kind === 'cart' ? 'hit' : 'grab'); return;
@@ -791,7 +802,7 @@ function villagerNear(S, w, list, env, R) {
 }
 function spiritStep(S, w, sp, dt, R, list = [], env = {}) {
   const stop = () => { if (w.chasing) { w.chasing = false; w.speed = R.speed; if (w.tgt && w.tgt.kind === 'spirit') w.tgt = null; w.retT = 0; } };
-  if (!sp) { stop(); return returnToRoad(w, dt); }
+  if (!sp) { stop(); return lateChase(S, w, list, dt, R) || returnToRoad(w, dt); }
   // монета на земле рядом: снаружи - хватает сам, внутри - обычный выбор цели (упавшее рядом идёт первым)
   if (w.free || w.passed) {
     let g = null, gd = sp.grabR; for (const q of S.ground) { if (q.knock) continue; const d = Math.hypot(q.x - w.x, q.z - w.z); if (d < gd && !(R.wallHolds && ringBlocks(S, w.x, w.z, q.x, q.z, R))) { gd = d; g = q; } }
@@ -812,7 +823,23 @@ function spiritStep(S, w, sp, dt, R, list = [], env = {}) {
     return true;
   }
   stop();
-  return returnToRoad(w, dt);
+  return lateChase(S, w, list, dt, R) || returnToRoad(w, dt);
+}
+// 28.11 опоздавший снаружи (R.lateR): ближний житель не на посту за кольцом, без стены между. true - чудик занят им
+function lateChase(S, w, list, dt, R) {
+  if (!R.lateR || w.passed || !S.isNight) return false;
+  let best = null, bd = R.lateR;
+  for (const t of list) {
+    if (t.kind !== 'person' || t.safe || t.post || t.raid || inRing(t.x, t.z, R)) continue;   // отряд в походе дерётся по defense-rules.js
+    const d = Math.hypot(t.x - w.x, t.z - w.z); if (d >= bd || ringBlocks(S, w.x, w.z, t.x, t.z, R)) continue;
+    bd = d; best = t;
+  }
+  if (!best) return false;
+  if (!w.free) { w.free = true; w.backD = w.d; }
+  if (!(w.tgt && w.tgt.key === best.key)) S.events.push({ type: 'lateChase', id: w.id, p: best.p });
+  w.tgt = { ...best, r: R.catchR };
+  if (moveTo(w, best.x, best.z, R.catchR, dt)) setState(S, w, 'hit');
+  return true;
 }
 // снаружи, сошёл с дороги за духом и потерял его: назад на дорогу, где сошёл
 function returnToRoad(w, dt) {

@@ -47,9 +47,9 @@ const one = (S, lane, opt = {}) => { const w = SR.spawn(S, lane, ROUTES[lane], o
 const night = (S) => { S.isNight = true; S.nightT = 0; S.shut = true; S.breach = S.plots.map(() => false); S.queue = []; };
 const toFire = (12 - RULES.stealR) / RULES.speed;   // секунд от выхода до кражи у костра по прямой дороге
 
-test('сутки 270 с (150 / 20 / 100), полдень 75; чудик 0.75 - быстрее бегущего жителя (перенос Kingdom; было 0.45), бег 1.0; выход за 50 с, вылезание 3.83 с', () => {
+test('сутки 270 с (150 / 20 / 100), полдень 75; чудик 0.9 (28.11; было 0.75) - быстрее бегущего жителя (перенос Kingdom; было 0.45), бег 1.0; выход за 50 с, вылезание 3.83 с', () => {
   assert.deepEqual([RULES.dayS, RULES.duskS, RULES.nightS, RULES.noonS], [150, 20, 100, 75]);
-  assert.equal(RULES.speed, 0.75); assert.ok(RULES.speed > E.RULES.runSpeed && RULES.speed > ADULT_SPEED); assert.equal(RULES.fleeSpeed, 1.0);
+  assert.equal(RULES.speed, 0.9); assert.ok(RULES.speed > E.RULES.runSpeed && RULES.speed > ADULT_SPEED); assert.equal(RULES.fleeSpeed, 1.0);
   assert.deepEqual([RULES.spawnS, RULES.emergeS, RULES.burnAfter], [50, 3.83, 12]);
 });
 test('ворота ур. 1 за 1 веру и 10 с, прочность 100 / 200 / 400 (перенос Kingdom; было 200 / 330), починка 3 веры 8 с (27.11: было 1)', () => {
@@ -60,7 +60,8 @@ test('правило 33: сколько шлёт логово по ночам 1-
   // перенос Kingdom 26.11: (начало + рост x (N - 1)) x 2.1, ночи 2-4 - разгон 0.4 / 0.65 / 0.85. Было: 1 5 8 10 13 16 18 21 23 26; 1 3 4 4 4 5 5 5 7 7; 1 1 1 3 3 3 3 4 4 4
   // 27.11 вариант А: raidK 1.47 (2.1 x 0.7) - все логова на суше нападают каждую ночь. При 2.1 было: 1 2 6 10 16 19 22 26 29 32; 1 2 4 5 7 8 8 9 10 11; 1 1 2 3 4 5 5 6 6 7
   assert.deepEqual(row({ big: true }), [1, 2, 4, 7, 11, 13, 16, 18, 20, 23]);
-  assert.deepEqual(row({ land: true }), [1, 1, 3, 4, 5, 5, 6, 6, 7, 7]);
+  // 28.11 Лёша "челленджа нет": рост на суше 2/3 за ночь (было 1/3: 1 1 3 4 5 5 6 6 7 7)
+  assert.deepEqual(row({ land: true }), [1, 2, 3, 5, 7, 8, 9, 10, 11, 12]);
   assert.deepEqual(row({}), [1, 1, 1, 2, 3, 3, 4, 4, 4, 5]);
 });
 test('правило 32: вероятности жребия (Б2: под водой в первую ночь 0.15; поднятая сегодня - наверняка, кроме первой ночи)', () => {
@@ -533,6 +534,36 @@ test('27.11 кольцо: житель ушёл за стену за время 
   const env2 = { ...env, targets: () => [{ key: 'p', kind: 'person', tool: true, x: P.x, z: P.z }], hit: () => { hits++; return { kind: 'tool' }; } };
   w.state = 'hit'; w.t = 0; w.tgt = { key: 'p', kind: 'person', x: P.x, z: P.z, r: RULES.catchR };
   run(S, 1, env2); assert.equal(hits, 0, 'удар через стену'); assert.equal(w.loot, null);
+});
+test('28.11 опоздавший снаружи: чудик сходит с дороги к жителю в lateR и бьёт; дальше lateR или днём - не видит; lateR 0 - как было', () => {
+  const S = fresh([0, 1, 2, 3]); night(S);
+  const w = one(S, 0); w.d = 3;
+  const r = ROUTES[0]; const pt = { x: 0, z: 0 }; SR.pointAt(r, 3, pt);
+  // житель в 3 от чудика, в стороне от дороги (дальше reachR 2.0 от оси) и за кольцом
+  const P = { x: pt.x, z: pt.z, tool: true };
+  const off = 3, a = Math.atan2(pt.z, pt.x) + Math.PI / 2; P.x = pt.x + Math.cos(a) * off; P.z = pt.z + Math.sin(a) * off;
+  assert.ok(Math.hypot(P.x, P.z) > RULES.ringR + 0.5, 'житель снаружи');
+  const W = world({ faith: 0, people: [P] }); w.x = pt.x; w.z = pt.z;
+  for (let t = 0; t < 8 && !P.hits; t += 0.05) run(S, 0.05, W.env);
+  assert.ok(P.hits >= 1, 'догнал и ударил: ' + JSON.stringify({ st: w.state, x: w.x, z: w.z }));
+  // lateR 0: житель в стороне не цель
+  const o = RULES.lateR; RULES.lateR = 0;
+  try { const S2 = fresh([0, 1, 2, 3]); night(S2); const w2 = one(S2, 0); w2.d = 3; w2.x = pt.x; w2.z = pt.z; const P2 = { x: P.x, z: P.z, tool: true }, W2 = world({ faith: 0, people: [P2] });
+    run(S2, 4, W2.env); assert.ok(!P2.hits, 'lateR 0 - не трогает'); }
+  finally { RULES.lateR = o; }
+});
+test('28.11 громила: с 4-й ночи первым из каждого наземного логова, 5 попаданий, 0.7 скорости, по воротам за двоих; на 3-й ночи и у моря - нет', () => {
+  const S = fresh(); const land = S.lairs.find((l) => !l.big); land.land = true; land.raid = true; S.lairs.forEach((l) => { if (l !== land) l.raid = false; });
+  const q3 = SR.planNight(S, 3), q4 = SR.planNight(S, 4);
+  assert.equal(q3.filter((q) => q.brute).length, 0, 'на 3-й ночи нет');
+  assert.equal(q4.filter((q) => q.brute).length, 1, 'на 4-й - один'); assert.equal(q4[0].brute, true, 'выходит первым');
+  assert.equal(q4.length, SR.lairCount(land, 4), 'в счёт волны');
+  const w = SR.spawn(S, 0, ROUTES[0], { lair: land.key, sea: false, brute: true }); w.state = 'in';
+  assert.equal(w.need, RULES.brute.hits); assert.equal(w.spK, RULES.brute.spK);
+  for (let k = 0; k < 4; k++) assert.equal(SR.hitWalker(S, w.id), 'hit'); assert.equal(SR.hitWalker(S, w.id), 'dead', 'пятое убивает');
+  // по воротам: громила за двоих
+  const G = fresh([0, 1, 2, 3]); night(G); const g = one(G, 0, { brute: true }); g.state = 'bang'; const n = one(G, 0); n.state = 'bang';
+  run(G, 1, world({ faith: 0 }).env); const dmg = G.plots.reduce((a, p) => a + p.dmg, 0); assert.ok(Math.abs(dmg - 3) < 0.2, 'громила 2 + чудик 1 = 3 за секунду: ' + dmg);
 });
 console.log(`\n${passed} прошло, ${failed} упало`);
 if (failed) process.exit(1);

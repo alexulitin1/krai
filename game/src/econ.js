@@ -16,6 +16,7 @@ import { SPIRIT_ON } from './spirit-rules.js';
 import { REGIONS } from './terrain.js';
 import { setLook } from './people.js';
 import { paint, xf, merge, sph, cyl } from './util.js';
+const OWN_PASS = true;   // 28.11: свои проходят закрытые ворота (life.js gatePass)
 
 const { RULES } = E;
 const NAMES = { house: 'Дом', carpentry: 'Плотницкая', smithy: 'Кузня', sawmill: 'Лесопилка', fishery: 'Рыбацкий навес', field: 'Поле с мельницей', upgrade: 'Улучшить до дома',
@@ -151,6 +152,9 @@ export function createEcon(ctx) {
     const v = life.ecoAdd(opts, p.x, p.z, quick); const f = { p, v, t: 0, seq: -1, look }; v.econ = f; folk.set(p.id, f); return f;
   }
   for (const p of S.people) figure(p);
+  // 28.11 Лёша ("девка должна была пройти сквозь ворота"): свои проходят закрытые ворота и ночью, как в Kingdom. Свои -
+  // жители экономики, кроме бродяг; чудиков ворота держат, как держали (siege-rules.js). OWN_PASS = false - как было
+  if (OWN_PASS && life.setGatePass) life.setGatePass((v) => !!(v.econ && v.econ.p && v.econ.p.kind !== 'tramp'));
   // что делать, когда пришёл: клип и сколько стоять (life.js зовёт это при приходе к цели)
   life.setEcoArrive((v) => {
     const f = v.econ; if (!f) return;

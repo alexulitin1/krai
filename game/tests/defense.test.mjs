@@ -447,15 +447,18 @@ test('27.11 сбор: ждут всех, кто идёт, - дальний во�
 test('27.11 поход ночью: колокол поход не обрывает - отряд бьёт логово и ночью, посты его не дёргают; чудики логова у устья дерутся с отрядом', () => {
   const { W, A } = raidWorld(7, 3); draw(W, ['A']); at(W, 120);
   assert.equal(D.startRaid(W.DS, W.S, W.ES, 'A', { x: 12, z: 0 }, { x: 10, z: 0 }), 'ok'); const sq = W.DS.raid.squad.slice();
-  A.hits0 = 0; let bellFail = false, nightSeen = false, nightDef = 0, posted = 0;
+  A.hits0 = 0; let bellFail = false, nightSeen = false, nightDef = 0, posted = 0, hitMax = 0;
   W.DS.raid.need = 400;   // логово крепкое: осада идёт и после колокола
-  for (let t = 0; t < 110 && W.DS.raid; t += DT) {
+  let nightT = 0;   // 28.11: ночью 10 с похода хватает (плотная волна к концу 110 с может отряд обезоружить)
+  for (let t = 0; t < 110 && W.DS.raid && nightT < 10; t += DT) {
+    if (W.S.isNight) nightT += DT;
     tick(W); for (const e of W.DS.events) { if (e.type === 'raidFail' && e.why === 'bell') bellFail = true; if (e.type === 'nightDef') nightDef++; } W.DS.events.length = 0;
+    if (W.DS.raid) hitMax = Math.max(hitMax, W.DS.raid.hits);
     if (W.S.isNight && W.DS.raid) { nightSeen = true; posted = Math.max(posted, sq.filter((id) => { const p = E.byId(W.ES, id); return p && p.task && p.task.type === 'post'; }).length); }
   }
   assert.ok(!bellFail, 'колокол не обрывает поход'); assert.ok(nightSeen, 'поход идёт ночью'); assert.equal(posted, 0, 'посты на ночь отряд не дёргают');
   assert.ok(sq.every((id) => { const p = E.byId(W.ES, id); return !p || !p.tool || (p.task && p.task.type === 'raid'); }), 'все с оружием - в походе');
-  assert.ok(W.DS.raid.hits > 0, 'бьют логово');
+  assert.ok(hitMax > 0, 'бьют логово');   // 28.11: волна плотнее (burstS 5) - к концу 110 с отряд могут и обезоружить, поход кончается
   // чудик логова вылез ночью у устья - сначала дерётся с отрядом
   const w = SR.spawn(W.S, 0, ROUTES[0], { lair: 'A', sea: false }); w.state = 'in'; w.d = 1.5; w.x = 10.5; w.z = 0;
   for (let t = 0; t < 1; t += DT) tick(W);
@@ -473,7 +476,7 @@ test('27.11 поход ночью: обратный путь - строем к �
   tick(W); assert.ok(A.cleared); const T = W.DS.ret; assert.ok(T && T.ids.length >= 4, 'отряд идёт домой: ' + (T && T.ids.length)); assert.equal(T.side, 0, 'к воротам стороны логова');
   W.S.walkers.forEach((q) => { if (q.state === 'defend' || q.state === 'dive') q.state = 'gone'; });
   // чудик на дороге между отрядом и воротами
-  const w = SR.spawn(W.S, 0, ROUTES[0], { lair: 'A', sea: false }); w.state = 'cheer'; w.d = 4.5; w.x = 7.5; w.z = 0; w.need = 30;
+  const w = SR.spawn(W.S, 0, ROUTES[0], { lair: 'A', sea: false }); w.state = 'cheer'; w.d = 4.5; w.x = 7.5; w.z = 0; w.need = 30; w.speed = 0.75;   // 28.11: скорость до ускорения чудиков (0.9) - сцена про бой, не про погоню
   let fight = 0, aimed = 0, home = 0;
   for (let t = 0; t < 8; t += DT) { tick(W); for (const e of W.DS.events) { if (e.type === 'retFight') fight++; if (e.type === 'aim' && e.target.walker === w.id) aimed++; } W.DS.events.length = 0; }
   assert.ok(fight >= 1, 'вступили в бой'); assert.ok(aimed >= 2, 'бьют чудика: ' + aimed); assert.ok(w.hits > 0, 'попадания: ' + w.hits);

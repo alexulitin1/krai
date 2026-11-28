@@ -104,8 +104,8 @@ test('удар по духу: 1 очко в любую ночь; после уд
   run(S, 6, env); assert.equal(hits, 1, 'второй раз не бьёт');
   assert.ok(Math.hypot(w.x - sp.x, w.z - sp.z) > 2, 'ушёл по своим делам');
 });
-test('чудик с добычей уходит 1.6 - быстрее бега духа; вернулся в логово - снова идёт шагом 0.75', () => {
-  assert.equal(RULES.lootSpeed, 1.6); assert.ok(RULES.lootSpeed > SPIRIT.run); assert.equal(RULES.speed, 0.75);
+test('чудик с добычей уходит 1.6 - быстрее бега духа; вернулся в логово - снова идёт шагом 0.9 (28.11: было 0.75)', () => {
+  assert.equal(RULES.lootSpeed, 1.6); assert.ok(RULES.lootSpeed > SPIRIT.run); assert.equal(RULES.speed, 0.9);
   const S = fresh([1, 3]); night(S); const F = { n: 1 };
   const env = { routes: routes(S), targets: () => (F.n > 0 ? [{ key: 'faith', kind: 'faith', x: 0, z: 0 }] : []), take: () => { if (F.n <= 0) return null; F.n--; return { kind: 'faith' }; } };
   const w = one(S, 0, direct(0), { sea: false }); run(S, 12 / RULES.speed + 2, env);

@@ -19,6 +19,7 @@ import { createPlotRings, RING_LEVEL } from './plot-rings.js';
 import { RULES as DRULES, letIn as raidLetIn } from './defense-rules.js';
 import { createDefenseView } from './defense.js';
 import { ICON } from './econ.js';
+const BRUTE_S = 1.5;   // 28.11: громила (siege-rules.js RULES.brute) в 1.5 раза крупнее
 const LOC_HINTS = false;   // 28.11 Лёша: плашки про части острова и что там можно сделать (олень, логово, подъём земли) убраны
 // П5 (тест руками 5, правка исполнителя П): плашка "Ночь N: чудиков X, унесли Y" и утренний итог убраны; true - как было
 const NIGHT_PLATE = false;
@@ -495,6 +496,7 @@ export function createSiege(ctx, { persist = true } = {}) {
     let b = spare[w.look].pop() || makeBody(w.look);
     b.obj.visible = true; b.pose = ''; b.fade = 1; b.root.scale.setScalar(b.k); b.root.position.set(0, 0, 0); b.root.rotation.set(0, 0, 0); b.burnT = 0; b.lastState = ''; b.st = 0; b.flash = 0;
     if (b.eye) b.eye.visible = true;
+    b.obj.scale.setScalar(w.brute ? BRUTE_S : 1);   // 28.11 громила крупнее
     b.ox = 0; b.oz = 0; b.flared = false; setLoot(b, null); bodies.set(w.id, b); return b;
   }
   function freeBody(id) { const b = bodies.get(id); if (!b) return; b.obj.visible = false; setLoot(b, null); b.mixer.stopAllAction(); b.lo = b.up = null; bodies.delete(id); spare[b.look].push(b); }

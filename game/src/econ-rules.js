@@ -1015,7 +1015,7 @@ export function nightTargets(S, R = RULES) {
   // сторож на посту: post - где стоит (gate, tower, far, fire), side - чьи ворота; на башне рогатку не выбить (safe, правило 35)
   for (const p of S.people) if (p.kind === 'peasant') {
     const q = p.task && p.task.type === 'post' && p.arrived ? S.posts[p.id] : null;
-    out.push({ key: 'person:' + p.id, kind: 'person', p: p.id, tool: !!p.tool, x: p.x, z: p.z, post: q ? q.kind : null, side: q ? q.side : -1, safe: !!q && (q.kind === 'tower' || q.kind === 'far') });
+    out.push({ key: 'person:' + p.id, kind: 'person', p: p.id, tool: !!p.tool, x: p.x, z: p.z, post: q ? q.kind : null, side: q ? q.side : -1, safe: !!q && (q.kind === 'tower' || q.kind === 'far'), raid: !!(p.task && p.task.type === 'raid') });   // raid - в походе (28.11: опоздавшим его не считают)
   }
   if (S.wallet.n > 0 && !S.spirit) out.push({ key: 'faith', kind: 'faith', x: S.fire.x, z: S.fire.z });   // у духа вера при себе, не у костра
   if (S.wallet.ripe > 0) out.push({ key: 'orb', kind: 'orb', x: S.totem.x, z: S.totem.z });
