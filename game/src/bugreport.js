@@ -70,6 +70,7 @@ export function createBugReport(stats, version) {
     try { p.wallet = D.spirit.state().n | 0; p.spirit = D.spirit.born ? (D.spirit.sp.alive ? 'alive' : 'dead') : 'unborn'; } catch (e) { /* нет духа */ }
     try { p.folk = D.econ.state().people | 0; } catch (e) { /* нет жителей */ }
     try { p.active_s = Math.round(D.tele.active); } catch (e) { /* нет телеметрии */ }
+    try { const A = D.life.audio._dbg; p.snd = [A.ac ? A.ac.state : 'noctx', 'rb' + A.rebuilds, 'heal' + (A.heals | 0), 'live' + A.live, 'gain' + (A.out ? Math.round(A.out.gain.value * 100) / 100 : '-'), A.clockStuck ? 'clockStuck' : 'clockOk', 'mute' + A.mute, 'deaf' + A.deaf, 'why:' + A.why.join('/')].join(' ').slice(0, 200); } catch (e) { /* нет звука */ }   // 28.11: звук пропал у Лёши на маке - отчёт покажет состояние
     p.screen = innerWidth + 'x' + innerHeight + '@' + (Math.round((devicePixelRatio || 1) * 100) / 100);
     p.device = document.documentElement.classList.contains('touch') ? 'phone' : 'desktop';
     p.browser = browserOf(navigator.userAgent);
