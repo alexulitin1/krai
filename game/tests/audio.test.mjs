@@ -76,7 +76,9 @@ gtest('27.11 звук: не число в частоте - голос пропу
 gtest('27.11 звук: "не число" в одном голосе - глушим голос, контекст тот же', () => {
   tick(600); tick(600);
   const n0 = contexts.length, rb0 = a._dbg.rebuilds, h0 = a._dbg.heals, k0 = analysers.length;
-  a.at('coin', 0, 0); const mine = analysers.slice(k0); assert.ok(mine.length >= 1, 'у голоса свой анализатор');
+  a.at('coin', 0, 0); const mine = analysers.slice(k0);
+  if (!mine.length) return;   // 28.11: анализаторы по голосам выключены (VOICE_ANALYSERS = false, щелчки на маке) - проверять нечего
+  assert.ok(mine.length >= 1, 'у голоса свой анализатор');
   const cur = analysers.filter((x) => x.ctx === ac()), preA = cur[0];
   mine.forEach((x) => { x.nan = true; }); preA.nan = true;   // голос и смесь отдают "не число"
   tick(600);

@@ -21,6 +21,12 @@ import { SHRINES_ON } from './terrain.js';   // святыни выключен�
 //  4. восстановление: контекст, который не удалось создать или который спит, будим и создаём в ближайшем жесте (и touchstart).
 // AUDIO_NAN_GUARD = false - как было
 const AUDIO_NAN_GUARD = true;
+// 28.11 Лёша: "звук прыгает прерывисто". Подозрение - нагрузка на звуковой поток: AudioWorklet-заслон (в Chrome весь граф
+// переезжает в поток ворклета, у него ниже приоритет - щелчки при тяжёлом кадре) и анализатор на каждом голосе. Оба выключены;
+// проверка чисел у голосов (fin/fq/clamp) и сторож по постоянным слоям остаются. true - как было 27.11
+const NAN_WORKLET = false, VOICE_ANALYSERS = false;
+// 28.11: пересборка контекста не чаще раза в 20 с (на iPhone 39 пересборок за 10 минут - каждая щёлкает и рвёт звук)
+const REBUILD_GAP = 20000;
 // 27.11 звук: заслон "не число" -> 0 (и всё, что больше 4 по модулю), раз в 0.25 с сообщает, что поймал
 const FW_SRC = "registerProcessor('krai-nan-gate', class extends AudioWorkletProcessor { constructor() { super(); this.last = -1e9; }" +
   ' process(ins, outs) { const i = ins[0], o = outs[0]; let bad = 0, nan = 0, big = 0;' +
@@ -52,7 +58,7 @@ export function createAudio() {
     // 27.11 ревью 9: на телефоне анализаторы по голосам не ставим - в Chrome каждый AnalyserNode держит свой входной буфер
     // (~256 КБ) и обрабатывается каждый квант даже без выхода; на поток монет и ударов это лишняя нагрузка и мусор. Телефон
     // лечится без поимённого поиска: новый зал/эхо/сжатие, через 3 с - весь граф в том же контексте (heal, softRebuild)
-    if (!G || !ac || PHONE) return null;
+    if (!G || !ac || PHONE || !VOICE_ANALYSERS) return null;
     try { const an = ac.createAnalyser(); an.fftSize = 256; node.connect(an); const v = { node, an, name: name || curName || '?', end: end || ac.currentTime + 1.5 }; voices.push(v); if (holder) holder.__v = v; return v; } catch (e) { return null; }
   }
   function pruneVoices() {
@@ -204,7 +210,7 @@ export function createAudio() {
   const why = [];
   let brokeAt = -1e9;
   const tell = (r) => { try { const st = typeof window !== 'undefined' && window.__dbg && window.__dbg.stats; if (st && st.send && whySent < 6) { whySent++; st.send('error.caught', { message: 'audio.rebuild ' + r, source: 'audio.js', line: 0, rebuilds, why: why.join(', ').slice(0, 160) }); } } catch (e) { /* статистика не должна ломать звук */ } };
-  const broke = (r) => { const n = performance.now(); if (r !== 'closed' && n - brokeAt < 5000) return false; brokeAt = n; why.push(Math.round(n / 1000) + 's ' + r); if (why.length > 8) why.shift(); rebuild(); tell(r); return true; };   // не чаще раза в 5 с
+  const broke = (r) => { const n = performance.now(); if (r !== 'closed' && n - brokeAt < (G ? REBUILD_GAP : 5000)) return false; brokeAt = n; why.push(Math.round(n / 1000) + 's ' + r); if (why.length > 8) why.shift(); rebuild(); tell(r); return true; };   // не чаще раза в 5 с
   // 27.11 звук: лечение по месту (AUDIO_NAN_GUARD). Сторож заметил "не число" (анализаторы смеси и выхода раз в 0.5 с или
   // сразу - сигнал заслона): голоса и слои с "не числом" глушим/пересоздаём, зал, эхо и сжатие - новые в этом же контексте.
   // Снова "не число" в течение 3 с - весь граф заново в том же контексте ('graph'); и в третий раз - новый контекст (broke).
@@ -263,7 +269,7 @@ export function createAudio() {
     if (ac.state !== 'running') { if (!waitT) waitT = performance.now(); clockT = -1; ac.resume && ac.resume().catch(() => {}); return; }
     waitT = 0;
     const t = ac.currentTime, now = performance.now();
-    if (t !== clockT) { clockT = t; clockAt = now; clockStuck = false; } else if (now - clockAt > 1500 && document.visibilityState === 'visible') clockStuck = true;   // часы звука встали при "running" - пересборка по нажатию (wake)
+    if (t !== clockT) { clockT = t; clockAt = now; clockStuck = false; } else if (now - clockAt > (G ? 3000 : 1500) && document.visibilityState === 'visible') clockStuck = true;   // часы звука встали при "running" - пересборка по нажатию (wake)
     if (clockStuck) return;
     if (G) { curName = 'amb'; pruneVoices(); }
     try { amb.gain.setTargetAtTime(isFinite(L.amb) ? L.amb * 0.9 : 0.33, t, 0.4); ambient(t); } catch (e) { /* не число в эмбиенте - пропускаем такт */ }
@@ -329,7 +335,7 @@ export function createAudio() {
     try { const AC = window.AudioContext || window.webkitAudioContext; ac = PHONE ? new AC({ latencyHint: 'playback' }) : new AC(); } catch (e) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e2) { ac = null; return; } }
     buildGraph();
     // 27.11 звук: заслон перед выходом - модуль грузится раз на контекст; пока не загружен, сжатие идёт прямо в выход
-    if (G && ac.audioWorklet && typeof AudioWorkletNode !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL) {
+    if (G && NAN_WORKLET && ac.audioWorklet && typeof AudioWorkletNode !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL) {
       const my = ac;
       try {
         my.audioWorklet.addModule(fwModule()).then(() => {
@@ -540,7 +546,7 @@ export function createAudio() {
           if (clockStuck && e && GESTURE.has(e.type)) { broke('clock'); return; }   // ревью: вставшие часы - пересборка только в жесте
           if (ac.state === 'running') return;
           const p = ac.resume(); if (p && p.catch) p.catch(() => {});
-          if (e && e.type !== 'visibilitychange' && waitT && performance.now() - waitT > 1500) { waitT = 0; rebuild(); }
+          if (e && e.type !== 'visibilitychange' && waitT && performance.now() - waitT > 1500) { if (G) { broke('wait'); waitT = 0; return; } waitT = 0; rebuild(); }   // 28.11: через broke - не чаще раза в 20 с и с записью в статистику
         };
         document.addEventListener('visibilitychange', wake); window.addEventListener('pageshow', wake); window.addEventListener('focus', wake);
         for (const t of G ? ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'keydown'] : ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(t, wake, true);
