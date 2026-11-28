@@ -15,6 +15,7 @@ import { height, withAll } from './terrain.js';
 import { crown, treeObject, matLeaf, depthLeaf, matBark } from './veg.js';
 import { tube, V, merge, mulberry32 } from './util.js';
 import { makeStag, poseStag } from './beasts.js';
+const LOC_HINTS = false;   // 28.11 Лёша: плашки про части острова и что там можно сделать (олень, логово, подъём земли) убраны
 
 const { SACRED, SPOT } = D;
 const KEY = 'island-sacred-v1', HINT = 'island-hint-sacred';
@@ -129,7 +130,7 @@ export function createSacred(ctx, api) {
   let from = null, time = 0, eveK = 0, wasNight = ES.phase !== 'day', saved = '', pending = null, first = true, ramFx = [], flash = 0, hints = {};
   try { pending = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (err) { pending = null; }
   try { hints = JSON.parse(localStorage.getItem(HINT) || '{}') || {}; } catch (err) { hints = {}; }
-  const hintOnce = (k, txt, sec = 9) => { if (hints[k]) return; hints[k] = 1; try { localStorage.setItem(HINT, JSON.stringify(hints)); } catch (err) { /* нет памяти */ } if (api.toast) api.toast(txt, sec); };
+  const hintOnce = (k, txt, sec = 9) => { if (!LOC_HINTS || hints[k]) return; hints[k] = 1; try { localStorage.setItem(HINT, JSON.stringify(hints)); } catch (err) { /* нет памяти */ } if (api.toast) api.toast(txt, sec); };
   const save = () => { const s = JSON.stringify(D.serialize(d)); if (s === saved) return; saved = s; try { localStorage.setItem(KEY, s); } catch (err) { /* нет памяти */ } };
   const dbg = { d, spot: SPOT, rams: [], merged: 0, deaths: 0, backs: 0, get state() { return d.state; } };
 
@@ -194,10 +195,10 @@ export function createSacred(ctx, api) {
       pending = null; save();
     }
     // рассвет: погибший олень снова пасётся у Древа
-    if (wasNight && !night && D.dawnStep(d)) { W.grow = 0; W.th = 0.4; const p = grazeAt(W.th); W.x = p.x; W.z = p.z; dbg.backs++; if (api.toast) api.toast('У Магического древа снова пасётся олень: вселиться - ' + D.SACRED.cost, 5);   /* 27.11 ревью 7: цена из правил */ save(); }
+    if (wasNight && !night && D.dawnStep(d)) { W.grow = 0; W.th = 0.4; const p = grazeAt(W.th); W.x = p.x; W.z = p.z; dbg.backs++; if (LOC_HINTS && api.toast) api.toast('У Магического древа снова пасётся олень: вселиться - ' + D.SACRED.cost, 5);   /* 27.11 ревью 7: цена из правил */ save(); }
     wasNight = night;
     const ev = D.step(d, dt);
-    if (ev === 'ridden') { sp.x = W.x; sp.z = W.z; sp.vx = 0; sp.vz = 0; save(); if (api.toast) api.toast('Дух в олене: он быстрее, на бегу (Shift) тараном сбивает чудиков, а смертельный удар примет на себя', 7); }
+    if (ev === 'ridden') { sp.x = W.x; sp.z = W.z; sp.vx = 0; sp.vz = 0; save(); if (LOC_HINTS && api.toast) api.toast('Дух в олене: он быстрее, на бегу (Shift) тараном сбивает чудиков, а смертельный удар примет на себя', 7); }
     if (ev === 'gone') save();
     // подсказки: мыс можно поднять и дух рядом с его знаком; мыс поднят
     if (regions.available(reg) && hyp(sp.x - reg.x, sp.z - reg.z) < 10) hintOnce('far', 'За Водопоем из моря можно поднять Мыс Древа (4): там Магическое древо и олень - священное создание', 8);

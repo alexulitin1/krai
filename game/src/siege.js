@@ -19,6 +19,7 @@ import { createPlotRings, RING_LEVEL } from './plot-rings.js';
 import { RULES as DRULES, letIn as raidLetIn } from './defense-rules.js';
 import { createDefenseView } from './defense.js';
 import { ICON } from './econ.js';
+const LOC_HINTS = false;   // 28.11 Лёша: плашки про части острова и что там можно сделать (олень, логово, подъём земли) убраны
 // П5 (тест руками 5, правка исполнителя П): плашка "Ночь N: чудиков X, унесли Y" и утренний итог убраны; true - как было
 const NIGHT_PLATE = false;
 // 27.11 логово: холмик норы - по самой высокой земле под основанием (placeLair, lairGround); false - как было
@@ -949,7 +950,7 @@ export function createSiege(ctx, { persist = true } = {}) {
     else if (ev.type === 'signs') { /* плашка знаков обновится сама */ }
     // Б5: удар по копейщику засчитан, копьё ещё в руках (держит 2) - искры и глухой стук
     else if (ev.type === 'knockHit') { const p = ES() && E.byId(ES(), ev.p); if (p) knockHitFx(fx, audio, p.x, Math.max(height(p.x, p.z), 0), p.z); }
-    else if (ev.type === 'shown') { const q = lairs.find((x) => x.l.key === ev.lair); if (q && ctx.econ && ctx.econ.toast) ctx.econ.toast('Показалось логово: ' + q.L.name + '. ' + (ctx.spirit ? 'Подойди к нему духом днём и держи пробел' : 'Нажми на него днём') + ' - отряд сторожей пойдёт в поход', 4.5); save(); }
+    else if (ev.type === 'shown') { const q = lairs.find((x) => x.l.key === ev.lair); if (LOC_HINTS && q && ctx.econ && ctx.econ.toast) ctx.econ.toast('Показалось логово: ' + q.L.name + '. ' + (ctx.spirit ? 'Подойди к нему духом днём и держи пробел' : 'Нажми на него днём') + ' - отряд сторожей пойдёт в поход', 4.5); save(); }
   }
 
   // ---- ручки для проверок (window.__dbg.siege) ----

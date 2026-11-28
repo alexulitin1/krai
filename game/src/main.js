@@ -38,6 +38,7 @@ import { createFolkHud } from './folk-hud.js';   // 27.11 UI: плашка жи�
 import './menu.js';
 import { PERF, FPS_ON, staticDirty, TILT, createDynRes, applyAniso, countPixels } from './perf.js';
 import { createShadowFit } from './shadow-fit.js';   // оптимизация кадра 27.11: флаги шагов, ?perf=0 - как было, ?fps - счётчик в углу   // меню настроек вместо нижней панели (26.11 14:27): ставит свои обработчики при загрузке, до spirit.js и кнопок ниже
+const LOC_HINTS = false;   // 28.11 Лёша: плашки про части острова и что там можно сделать (олень, логово, подъём земли) убраны
 
 // телефон: палец вместо мыши и слабее видеокарта, поэтому меньше травы и людей, тени проще
 const MOBILE = window.matchMedia('(pointer: coarse)').matches && Math.min(window.screen.width, window.screen.height) < 900;
@@ -205,7 +206,7 @@ canvas.addEventListener('pointerup', (e) => {
   if (i < 0) { pointer(e); tele.emptyTap(ray.ray); return; }
   // земля поднимается за очко веры
   if (life.spend(regions.regs[i])) { regions.raise(i); stats.send('land.raise_started', { land_key: regions.regs[i].key, land_kind: regions.regs[i].kind, lands_count: landsUp(), faith_left: ctx.faith.n, active_s: Math.round(tele.active) }); tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); }
-  else { hintEl.classList.remove('nudge'); void hintEl.offsetWidth; hintEl.classList.add('nudge'); { const c = landCost(regions.regs[i].key); if (c > 1 && econ.toast) econ.toast(regions.regs[i].name + ': подъём дальней земли - ' + c + ' веры'); } if (denied++ < 15) stats.send('land.denied', { land_key: regions.regs[i].key, faith_ripe: ctx.faith.ripe, lands_count: landsUp() }); }
+  else { hintEl.classList.remove('nudge'); void hintEl.offsetWidth; hintEl.classList.add('nudge'); { const c = landCost(regions.regs[i].key); if (LOC_HINTS && c > 1 && econ.toast) econ.toast(regions.regs[i].name + ': подъём дальней земли - ' + c + ' веры'); } if (denied++ < 15) stats.send('land.denied', { land_key: regions.regs[i].key, faith_ripe: ctx.faith.ripe, lands_count: landsUp() }); }
 });
 canvas.addEventListener('pointermove', (e) => { if (e.buttons || e.pointerType === 'touch' || SPIRIT_ON) return; if (faithHit(e) >= 0) { canvas.style.cursor = 'pointer'; return; } const p = seaPoint(e); siege.ringHover(ray.ray); canvas.style.cursor = (p && regions.spotAt(p.x, p.z) >= 0) || siege.pick(ray.ray) >= 0 || econ.hover(ray.ray) ? 'pointer' : 'grab'; });
 canvas.addEventListener('pointerleave', () => siege.ringHover(null));

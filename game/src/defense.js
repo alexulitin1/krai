@@ -16,6 +16,7 @@ import * as E from './econ-rules.js';
 
 const KEY = 'island-defense-v1';
 import { ICON } from './econ.js';
+const LOC_HINTS = false;   // 28.11 Лёша: плашки про части острова и что там можно сделать (олень, логово, подъём земли) убраны
 const WHY = { sea: 'логово под водой', hidden: 'покажется после вылазки', smalls: 'сначала пять малых', busy: 'отряд уже в походе', noguards: 'нет воинов: купи лук или копьё в кузне', nofaith: 'не хватает веры', night: 'только днём', no: 'нельзя' };
 
 // lairs - логова на карте из siege.js: [{ l (правила), L (раскладка: x, z, name), o (модель) }]; routeOf(lane, fromLair)
@@ -126,7 +127,7 @@ export function createDefenseView(ctx, { S, lairs, routeOf, persist = true }) {
     for (const q of lairs) {
       const on = q.o.visible && raidable(q) && ES() && ES().phase === 'day';
       q.hi.visible = on && LAIR_MARK(); if (q.hi.visible) { q.hi.position.set(q.L.x, Math.max(height(q.L.x, q.L.z), 0) + 0.04, q.L.z); q.hi.scale.setScalar(q.l.big ? 1.3 : 1); }
-      if (on && !hintShown && !D.raid) { hintShown = true; try { localStorage.setItem('island-hint-raid', '1'); } catch (err) { /* нет памяти */ } ctx.econ.toast('Логово "' + q.L.name + '" открыто для похода: ' + (ctx.spirit ? 'подойди духом и держи пробел' : 'нажми на него') + (DR.RULES.raid.allIn ? ' - свободные воины пойдут громить (' : ' - до ' + DR.RULES.raid.squad + ' воинов пойдут громить (') + DR.RULES.raid.cost + ' веры)', 6); }   // 27.11 ревью 7: цена и отряд - из правил (было '2 веры', 'до 4' при raid.cost 5 и allIn)
+      if (on && !hintShown && !D.raid) { hintShown = true; try { localStorage.setItem('island-hint-raid', '1'); } catch (err) { /* нет памяти */ } LOC_HINTS && ctx.econ.toast('Логово "' + q.L.name + '" открыто для похода: ' + (ctx.spirit ? 'подойди духом и держи пробел' : 'нажми на него') + (DR.RULES.raid.allIn ? ' - свободные воины пойдут громить (' : ' - до ' + DR.RULES.raid.squad + ' воинов пойдут громить (') + DR.RULES.raid.cost + ' веры)', 6); }   // 27.11 ревью 7: цена и отряд - из правил (было '2 веры', 'до 4' при raid.cost 5 и allIn)
       if (q.l.cleared && !q.done) { q.done = true; q.o.userData.setCleared(true); if (q.place) q.place(); }
       if (shake && shake.q === q) { shake.t -= dt; const k = Math.max(0, shake.t) * 0.12; q.o.position.x = shake.x + Math.sin(time * 70) * k; q.o.position.z = shake.z + Math.cos(time * 63) * k; if (shake.t <= 0) { q.o.position.x = shake.x; q.o.position.z = shake.z; shake = null; if (q.l.cleared && q.place) q.place(); } }
     }
