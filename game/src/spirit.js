@@ -6,7 +6,8 @@
 //   места одно назначение (спецификация 4.0, Д18) - плотницкая, кузня, 4 дома в деревне, у кузни две стойки (лук, копьё);
 // - колесо мыши и +/- - зум, камера идёт за духом; клик мышью по месту ничего не покупает (main.js);
 // - дань: постройки добычи копят груз у себя (до предела, в очках), лишнее падает на землю очками; куча у костра - что
-//   принесли дети и сторож; сумка охотника; тотем - шары веры. Дух рядом забирает, пока есть место в кошельке;
+//   принесли дети и сторож (28.11 охота-истукан, HUNT_TOTEM: стопка над истуканом - и охотники с дичью); сумка охотника;
+//   тотем - шары веры. Дух рядом забирает, пока есть место в кошельке;
 // - ночь: чудики гонятся за духом (siege-rules.js), удар выбивает очки на землю, удар при пустом кошельке - "Дух уничтожен"
 //   (в первую ночь - гаснет до рассвета, Д28).
 import * as THREE from 'three';
@@ -281,7 +282,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
     const f = flyPool.find((q) => !q.on); if (!f) { if (done) done(); return; }
     Object.assign(f, { on: true, t: 0, dur, from: { x: from.x, z: from.z }, to, y0, y1, done }); f.m.visible = true;
   }
-  const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1), _e = new THREE.Euler();
+  const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1), _sI = new THREE.Vector3(1.35, 1.35, 1.35), _e = new THREE.Euler();
   function coinsStep(dt) {
     for (const f of flyPool) {
       if (!f.on) continue; f.t += dt; const k = Math.min(1, f.t / f.dur), to = typeof f.to === 'function' ? f.to() : f.to;
@@ -290,7 +291,15 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
       if (k >= 1) { f.on = false; f.m.visible = false; if (f.done) f.done(); }
     }
     let n = 0;
-    for (const s of [fireSrc]) {   // у построек дань видна грузом на складе (Д23), монетами - только куча у костра
+    // 28.11 охота-истукан (econ-rules.js HUNT_TOTEM): очки "в лагерь" - стопкой над истуканом: монеты висят кольцами над его
+    // шапкой (по 5 в кольце, кольца друг над другом), медленно кружат и чуть качаются
+    if (IDOL_PILE) { const top = idolTop();
+      for (let i = 0; i < fireSrc.n && n < STACK_MAX; i++) {
+        const row = (i / 5) | 0, a = (i % 5) * TAU / 5 + time * 0.7 + row * 0.63, r = 0.21 + (row % 2) * 0.04;
+        _v.set(fireSrc.x + Math.cos(a) * r, top + 0.12 + row * 0.085 + Math.sin(time * 2.1 + i) * 0.02, fireSrc.z + Math.sin(a) * r);
+        _e.set(0.35 * Math.sin(time * 1.3 + i), -a, 0.5); _q.setFromEuler(_e); stacks.setMatrixAt(n++, _m.compose(_v, _q, _sI));   // крупнее: видно с высоты игры
+      } }
+    for (const s of IDOL_PILE ? [] : [fireSrc]) {   // у построек дань видна грузом на складе (Д23), монетами - только куча у костра
       for (let i = 0; i < s.n && n < STACK_MAX; i++) {
         const col = i % 4, row = (i / 4) | 0, a = col * 1.571 + 0.4, r = s.key === 'totem' ? 0 : 0.13;
         if (s.key === 'totem') continue;   // шары тотема рисует life.js
@@ -304,6 +313,13 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
   // ---------------------------------------------------------------- источники дани
   const bsrc = new Map();   // id постройки -> источник
   const fireSrc = P.makeSource('fire', 0.75, -0.6, SPIRIT.store.fire);
+  // 28.11 охота-истукан (econ-rules.js HUNT_TOTEM): куча "у костра" (источник 'fire': охотник, дети, туша) переезжает к истукану
+  // деревни - там, где молятся (life.praySpot: большой тотем у костра, до него - малый у палатки). Предел тот же (store.fire)
+  const IDOL_PILE = E.HUNT_TOTEM;
+  const idolBig = () => hyp(life.praySpot.x - LAY.totem.x, life.praySpot.z - LAY.totem.z) < 0.2;
+  const idolTop = () => Math.max(height(fireSrc.x, fireSrc.z), 0) + (idolBig() ? 2.3 : 1.42);   // над перьями короны на шапке (life.js crownTotem; малый тотем - 0.62 большого)
+  const idolSync = () => { if (IDOL_PILE && life.praySpot) { fireSrc.x = life.praySpot.x; fireSrc.z = life.praySpot.z; } };
+  idolSync();
   const totemSrc = P.makeSource('totem', 0, 0, SPIRIT.store.totem);
   const hunters = new Map();   // id жителя -> источник (сумка охотника)
   function syncSources() {
@@ -311,6 +327,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
     for (const [id] of bsrc) if (!ES.buildings.some((b) => b.id === id)) bsrc.delete(id);
     // груз на складе показывает дань (Д23): вязанок = очки / цена груза, до 6 на поддоне
     for (const s of bsrc.values()) s.b.store = Math.min(6, Math.ceil(s.n / s.value));
+    idolSync();   // 28.11 охота-истукан: куча - у истукана (он переезжает к большому тотему, когда тот встал)
     ES.pileRoom = fireSrc.max - fireSrc.n;   // дети не несут к полной куче (Д25)
     const ps = life.praySpot; totemSrc.x = ps.x; totemSrc.z = ps.z; totemSrc.n = F.ripe; totemSrc.max = F.max;
     ES.altar = altarInfo();   // П8 (тест руками 6): алтарь - { x, z, n, room }; null - сдают по-старому
@@ -346,7 +363,10 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
       if (ev.x !== undefined && hyp(ev.x - ps.x, ev.z - ps.z) > 0.6) for (let i = 0; i < Math.min(ev.n, 5); i++) flyCoin({ x: ev.x, z: ev.z }, { x: ps.x, z: ps.z }, 0.45 + i * 0.08, 0.6, 1.4);
       spill(ps.x, ps.z, over, { r0: 0.7 }); syncSources(); return;
     }
-    const over = P.addTribute(fireSrc, ev.n); spill(fireSrc.x, fireSrc.z, over);
+    // 28.11 охота-истукан: стопка над истуканом. Сдал издалека (поход, ev.x далеко) - очки летят к истукану монетами
+    idolSync();
+    if (IDOL_PILE && ev.x !== undefined && hyp(ev.x - fireSrc.x, ev.z - fireSrc.z) > 1.2) for (let i = 0; i < Math.min(ev.n, 5); i++) flyCoin({ x: ev.x, z: ev.z }, { x: fireSrc.x, z: fireSrc.z }, 0.5 + i * 0.08, 0.6, idolTop() - Math.max(height(fireSrc.x, fireSrc.z), 0));
+    const over = P.addTribute(fireSrc, ev.n); spill(fireSrc.x, fireSrc.z, over, IDOL_PILE ? { r0: 0.6, r1: 1.0 } : undefined);   // у истукана лишнее - не под него
   }
   // П8: алтарь для правил жителей (Ж4): где сдавать веру и сколько места (ES.altar, обновляется в syncSources)
   const altarInfo = () => (ALTAR_ON && life.altarAt ? life.altarAt() : null);
@@ -698,20 +718,43 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
 .sp-trib i{width:15px;height:15px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff3c4,#f2b33d 60%,#b9791a);box-shadow:0 0 8px rgba(242,179,61,.9)}
 .sp-trib.full>span{animation:none;opacity:.6;box-shadow:0 0 0 1px rgba(255,214,120,.3)}
 @keyframes sp-trib{50%{transform:scale(1.15) translateY(-3px);box-shadow:0 0 0 1px rgba(255,214,120,.85),0 0 20px rgba(255,200,80,.95)}}
-@media (prefers-reduced-motion: reduce){.sp-trib>span{animation:none}}`;
+.sp-trib.brim>span{position:relative;padding:4px 9px 4px 4px;font-size:14px;color:#fff4d0;background:rgba(70,22,8,.88);box-shadow:0 0 0 2px #ff7a2e,0 0 16px rgba(255,110,40,.9);animation:sp-brim .9s ease-in-out infinite}
+.sp-trib.brim i{width:19px;height:19px;background:radial-gradient(circle at 35% 30%,#fffbe6,#ffc93d 55%,#d0801a);box-shadow:0 0 0 2px #fff0b8,0 0 12px rgba(255,200,60,1)}
+.sp-trib.brim>span::after{content:'!';position:absolute;top:-8px;right:-8px;width:16px;height:16px;border-radius:50%;background:#ff5a1f;color:#fff;font:900 12px/16px system-ui,sans-serif;text-align:center;box-shadow:0 0 0 1.5px #fff2d6,0 1px 3px rgba(0,0,0,.5)}
+.sp-trib.brim.full>span{animation:none;opacity:.75}
+@keyframes sp-brim{0%,100%{transform:translateY(0)}40%{transform:translateY(-7px) scale(1.08)}60%{transform:translateY(-5px) scale(1.06)}}
+@media (prefers-reduced-motion: reduce){.sp-trib>span,.sp-trib.brim>span{animation:none}}`;
     document.head.appendChild(c3); }
   const tribPool = Array.from({ length: 8 }, () => { const e = document.createElement('div'); e.className = 'hud sp-trib'; e.hidden = true; document.body.appendChild(e); return { e, t: '' }; });
   let tribs = [], tribT = 0, tribSeen = false;
   try { tribSeen = !!localStorage.getItem(TRIB_KEY); } catch (err) { /* нет памяти */ }
+  // 28.11 охота-истукан (FULL_HINT): склад постройки добычи полон - над ним другая отметка: монетка крупнее и ярче, оранжевое
+  // кольцо, "!" в углу, подпрыгивает; видна дальше обычной (FULL_R). Полон - это: лесопилки (econ-rules.js spiritStop) встали -
+  // работник ждёт, пока дух заберёт дань; у прочих (навес, поле, мельница, засидка) дань дошла до предела SPIRIT.store - новая
+  // падает очками на землю у склада (не пропадает, лежит; ночью её может унести чудик). Так же - стопка над истуканом (предел
+  // store.fire; полна - дети не несут, лишнее от охотника падает у истукана). Тост - один раз за партию для построек и один для
+  // истукана (память браузера FULL_KEY; ?new и "Начать заново" стирают - main.js FRESH_KEYS). FULL_HINT = false - как было
+  const FULL_HINT = true, FULL_KEY = 'island-hint-full', FULL_R = 30;
+  const stopOf = (s) => (s.b && E.RULES.spiritStop && E.RULES.spiritStop[s.b.type]) || 0;
+  const brimOf = (s) => FULL_HINT && P.brim(s, stopOf(s), s.b ? s.b.store : 0);
+  let fullSeen = {}; try { fullSeen = JSON.parse(localStorage.getItem(FULL_KEY) || '{}') || {}; } catch (err) { fullSeen = {}; }
+  function fullToast() {   // раз в 0.5 с: первое заполнение за партию - тост
+    if (!FULL_HINT || !born || !sp.alive || sp.out) return;
+    const b = !fullSeen.b && [...bsrc.values()].find((s) => brimOf(s)), f = !fullSeen.idol && brimOf(fireSrc);
+    if (b) { fullSeen.b = 1; econ.toast(stopOf(b) ? 'Склад полон - забери дань, пока работа стоит' : 'Склад полон - забери дань, иначе новая падает на землю', 5); }
+    else if (f) { fullSeen.idol = 1; econ.toast(IDOL_PILE ? 'У истукана полно очков - забери, иначе новые падают на землю' : 'Куча у костра полна - забери, иначе новые падают на землю', 5); }
+    else return;
+    try { localStorage.setItem(FULL_KEY, JSON.stringify(fullSeen)); } catch (err) { /* нет памяти */ }
+  }
   function tribList() {   // раз в 0.5 с: места с данью у духа
-    const out = [], add = (s, y) => { if (s.n > 0) { const d = hyp(s.x - sp.x, s.z - sp.z); if (d < TRIB_R) out.push({ s, key: s.key, x: s.x, z: s.z, y, d, b: s.key[0] === 'b' }); } };
+    const out = [], add = (s, y) => { if (s.n > 0) { const d = hyp(s.x - sp.x, s.z - sp.z), brim = brimOf(s); if (d < (brim ? FULL_R : TRIB_R)) out.push({ s, key: s.key, x: s.x, z: s.z, y, d, o: brim ? d * 0.5 : d, b: s.key[0] === 'b', brim }); } };   // o - очередь: полные вперёд
     for (const s of bsrc.values()) add(s, 1.25);
-    add(fireSrc, 0.8); add(totemSrc, 1.3);
-    return out.sort((a, b) => a.d - b.d).slice(0, tribPool.length);
+    add(fireSrc, IDOL_PILE ? idolTop() - Math.max(height(fireSrc.x, fireSrc.z), 0) + 0.45 : 0.8); add(totemSrc, 1.3);   // 28.11 охота-истукан: над стопкой над истуканом
+    return out.sort((a, b) => a.o - b.o).slice(0, tribPool.length);
   }
   function tribStep(dt, farCam) {
     const live = TRIBUTE_HINT && born && sp.alive && !sp.out;
-    tribT -= dt; if (tribT <= 0) { tribT = 0.5; tribs = live ? tribList() : [];
+    tribT -= dt; if (tribT <= 0) { tribT = 0.5; tribs = live ? tribList() : []; if (live) fullToast();   // 28.11 охота-истукан: FULL_HINT
       // подсказка один раз: дух близко к складу с данью, но ещё не забирает
       if (live && !tribSeen && P.room(sp) > 0) { const q = tribs.find((s) => s.b && s.d < TRIB_TOAST_R && s.d > SPIRIT.takeR);
         if (q && dbg.onbStep !== 'tribute') { econ.toast('Подойди - заберёшь дань', 5); tribSeen = true; try { localStorage.setItem(TRIB_KEY, '1'); } catch (err) { /* нет памяти */ } } }
@@ -721,7 +764,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
       const q = live && !farCam && tribs[i] && tribs[i].s.n > 0 ? tribs[i] : null, at = q ? screen(q.x, Math.max(height(q.x, q.z), 0) + q.y, q.z) : null;   // число - живое: дух забирает по очку
       p.e.hidden = !at; if (!at) return;
       const t = String(q.s.n); if (p.t !== t) { p.t = t; p.e.innerHTML = '<span><i></i>' + t + '</span>'; }
-      p.e.classList.toggle('full', full); p.e.style.left = at[0].toFixed(1) + 'px'; p.e.style.top = at[1].toFixed(1) + 'px';
+      p.e.classList.toggle('full', full); p.e.classList.toggle('brim', !!q.brim); p.e.style.left = at[0].toFixed(1) + 'px'; p.e.style.top = at[1].toFixed(1) + 'px';
     });
   }
   // 27.11 UI (правка Лёши 18:16: "не убирать подсказки про то, как ходить, пока юзер не научится ходить"). Как было: после
@@ -1010,7 +1053,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
       for (const a of P.pressStep(sp, dt, plc)) {
         if (a === 'paid' || a === 'done') { const k = cur.key; inFly.set(k, (inFly.get(k) || 0) + 1); flyCoin(sp, { x: cur.x, z: cur.z }, 0.3, 0.6, 1.2, () => inFly.set(k, Math.max(0, (inFly.get(k) || 1) - 1))); audio.at('tink', cur.x, cur.z, 0.6); shown = 2.5; payPulse = 1; learnPay(); /* 27.11 UI: MOVE_HINT_LEARN */ }
         if (a === 'done') { if (PAY_SHOW) { if (pend) { const o = pend.pl; pend = null; buyNow(o); } pend = { pl: cur, t: PAY_PAUSE }; } else buyNow(cur); if (sp.press) sp.press.bought = true; }
-        if (a === 'empty') econ.toast(TOTEM_FAITH ? 'Нет веры: собери дань у построек и шары у тотема' : ALTAR_ON ? 'Нет веры: собери дань у построек и у алтаря' : 'Нет веры: собери дань у построек', 2);   // Ж8: шаров у тотема нет (life.js TOTEM_FAITH)
+        if (a === 'empty') econ.toast(TOTEM_FAITH ? 'Нет веры: собери дань у построек и шары у тотема' : ALTAR_ON ? 'Нет веры: собери дань у построек и у алтаря' : IDOL_PILE ? 'Нет веры: собери дань у построек и у истукана' : 'Нет веры: собери дань у построек', 2);   // 28.11 охота-истукан   // Ж8: шаров у тотема нет (life.js TOTEM_FAITH)
       }
       underpay(dt);
     } else { cur = null; sp.press = null; }
@@ -1074,7 +1117,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
 
   // ---------------------------------------------------------------- ручки (window.__dbg.spirit) для бота и снимков
   const dbg = {
-    sp, SPIRIT, freeCam: false, boomForce: null, boom: boomStat, boomAt: BOOM_AT, boomShapeQ: BOOM_SHAPE, throwQ: THROW, throwClip: () => { const c = throwClip(); return c ? { duration: c.duration, tracks: c.tracks.length, release: throwRel() } : null; }, boomView: () => ({ fly: flyM.visible, carry: carry ? carryAt : '', carryOn: !!(carry && carry.visible), backpedal, pose: { ...bPose } }), get tris() { return tris; }, bought: [], drops: 0, fellBack: 0, noHome: 0, bedsAll: false, beds: () => bedPool.filter((p) => !p.e.hidden).map((p) => p.t), tribB: 0, onbStep: null, learn: () => ({ ...learn }), moveHint: () => (moveEl.hidden ? '' : moveEl.textContent), tribs: () => tribPool.filter((p) => !p.e.hidden).map((p) => +p.t), slotIcon: () => { const e = hintEl.hidden ? null : hintEl.querySelector('.sp-what'); return e ? e.dataset.ico : null; },   /* 27.11 UI: дань забрана у построек (раз), шаг онбординга, монетки над данью, значок над кружками */ hits: 0, took: 0, picked: 0, lost: 0, outs: 0, deadAt: null,
+    sp, SPIRIT, freeCam: false, boomForce: null, boom: boomStat, boomAt: BOOM_AT, boomShapeQ: BOOM_SHAPE, throwQ: THROW, throwClip: () => { const c = throwClip(); return c ? { duration: c.duration, tracks: c.tracks.length, release: throwRel() } : null; }, boomView: () => ({ fly: flyM.visible, carry: carry ? carryAt : '', carryOn: !!(carry && carry.visible), backpedal, pose: { ...bPose } }), get tris() { return tris; }, bought: [], drops: 0, fellBack: 0, noHome: 0, bedsAll: false, beds: () => bedPool.filter((p) => !p.e.hidden).map((p) => p.t), tribB: 0, onbStep: null, learn: () => ({ ...learn }), moveHint: () => (moveEl.hidden ? '' : moveEl.textContent), tribs: () => tribPool.filter((p) => !p.e.hidden).map((p) => +p.t), brims: () => tribPool.filter((p) => !p.e.hidden && p.e.classList.contains('brim')).map((p) => +p.t), /* 28.11 охота-истукан: FULL_HINT */ idol: () => ({ x: +fireSrc.x.toFixed(2), z: +fireSrc.z.toFixed(2), n: fireSrc.n, max: fireSrc.max, top: +idolTop().toFixed(2), on: IDOL_PILE }), slotIcon: () => { const e = hintEl.hidden ? null : hintEl.querySelector('.sp-what'); return e ? e.dataset.ico : null; },   /* 27.11 UI: дань забрана у построек (раз), шаг онбординга, монетки над данью, значок над кружками */ hits: 0, took: 0, picked: 0, lost: 0, outs: 0, deadAt: null,
     seek: (x, z, r = 0.2, run = false) => { Object.assign(seek, { on: true, x, z, r, run }); },
     stop: () => { seek.on = false; },
     hold: (v) => { if (v) P.pressDown(sp); else release(); },

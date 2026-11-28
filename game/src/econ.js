@@ -223,7 +223,11 @@ export function createEcon(ctx) {
       if (j) { eg(j.at.x, j.at.z, { r: 0.35, fx: j.face.x, fz: j.face.z, snd: 'build' }); return; }   // ворота частокола: внутри у проёма
     }
     if (t === 'berry') { eg(g.x + RR(-0.4, 0.4), g.z + 0.45, { fx: g.x, fz: g.z }); return; }
-    if (t === 'haul') { if (f.haul) v.walkClip = 'cart_walk'; eg(0, 0, { ring: 1.5, fx: 0, fz: 0 }); return; }   // туша - на тачке (п.13)
+    // 28.11 охота-истукан (econ-rules.js HUNT_TOTEM): в лагерь - к истукану (где молятся), а не к костру; охотник с дичью - туда же
+    const idol = E.HUNT_TOTEM && S.spirit ? life.praySpot : null;
+    if (t === 'idol') { const s = idol || life.praySpot; eg(s.x, s.z, { ring: 0.75, fx: s.x, fz: s.z }); return; }
+    if (t === 'haul') { if (f.haul) v.walkClip = 'cart_walk'; if (idol) eg(idol.x, idol.z, { ring: 1.25, fx: idol.x, fz: idol.z }); else eg(0, 0, { ring: 1.5, fx: 0, fz: 0 }); return; }   // туша - на тачке (п.13)
+    if (t === 'bring' && idol) { eg(idol.x, idol.z, { ring: 0.9, fx: idol.x, fz: idol.z }); return; }
     if (t === 'gather' || t === 'bring' || t === 'flee') { const g2 = t === 'bring' ? S.fire : g; eg(g2.x, g2.z, t === 'bring' ? { ring: 1.6, fx: 0, fz: 0 } : { fx: g2.x, fz: g2.z }); return; }
     if (t === 'hew') { const ws = life.workSpots ? life.workSpots() : []; if (ws.length) { const s = ws[p.id % ws.length]; f.gate = s; eg(s.x, s.z, { r: s.r || 0.3, fx: s.fx, fz: s.fz, snd: 'build' }); return; } }
     // путь тачки - от того места дороги, где сейчас возчик: брошенную по колоколу тачку утром везут дальше, а не через склад
@@ -843,6 +847,7 @@ export function createEcon(ctx) {
     else if (ev.type === 'dropped') { const f = folk.get(ev.p); if (f && f.carry) { world.remove(f.carry); f.carry = null; } }
     else if (ev.type === 'hare') { const f = folk.get(ev.p); if (f) { f.v.ecoClip = 'bow_shoot'; audio.at('bowShot', f.v.x, f.v.z); audio.at('plop', ev.x, ev.z); } }
     else if (ev.type === 'lootDrop') { for (let i = 0; i < 6; i++) fx.spark(ev.x, height(ev.x, ev.z) + 0.2, ev.z, 3.4, 2.2, 0.8); }
+    else if (ev.type === 'gameIn') offerGame(ev);   // 28.11 охота-истукан: дичь сдана у истукана
     else if (ev.type === 'lootPick') { const f = folk.get(ev.p); if (f) { audio.at('coin', f.v.x, f.v.z, 0.6); for (let i = 0; i < 6; i++) fx.spark(f.v.x, f.v.root.position.y + 0.5, f.v.z, 3.4, 2.6, 0.9); } }
     else if (ev.type === 'berries' && farViews.berry) farViews.berry.n = -1;
   }
@@ -975,7 +980,7 @@ export function createEcon(ctx) {
     // лагеря: появляются с землёй, дымят
     for (const c of camps) { const up = !!S.lands[c.c.key]; if (up && !c.on) { c.on = true; onGround(c.m, c.c.x, c.c.z, c.m.rotation.y); } if (c.on) { c.m.userData.update && c.m.userData.update(time); c.smokeT -= dt; if (c.smokeT <= 0) { c.smokeT = 0.5; const s = c.m.userData.smoke; fx.smoke(c.c.x + s.x * 0.5, height(c.c.x, c.c.z) + s.y, c.c.z + s.z * 0.5, 0.25); } } }
     tripStep(dt); handStep(); haulStep();
-    hareStep(dt, time); dropStep(dt); farStep(dt); popStep(dt); tagStep(dt);
+    hareStep(dt, time); offerStep(dt); /* 28.11 охота-истукан */ dropStep(dt); farStep(dt); popStep(dt); tagStep(dt);
   }
   // очко убитого зайца на земле (пункт 14 теста руками 2): лежит, пока охотник не подберёт; подпрыгивает и блестит
   const dropViews = new Map();
@@ -1071,14 +1076,33 @@ export function createEcon(ctx) {
       // тест руками 4, п.5: заяц в руке - только пока охотник несёт добычу днём (идёт с полной или неполной сумкой: к следующему
       // зайцу, к воротам, к костру). Стоит у ворот и ждёт духа (Д23: сумка у правил остаётся - дух заберёт), ночью на посту,
       // с луком и в бою, внутри дома - рука пустая. HANDS_WALK_ONLY = false - как было (видно всё время, пока сумка не пуста)
-      const p = f.p, v = f.v, carryNow = !HANDS_WALK_ONLY || (S.phase === 'day' && v.state === 'walk' && !!p.task && (p.task.type === 'hunt' || p.task.type === 'watch' || p.task.type === 'deposit' || p.task.type === 'loot') && !v.brave);
-      const n = carryNow && p.kind === 'peasant' && p.role === 'guard' && v.alive && v.root.visible ? Math.min(2, p.bag || 0) : 0;
+      // 28.11 охота-истукан (HUNT_TOTEM): в руках - дичь за выход (p.game), а не очки сумки: дух забрал очки лично - зайцы
+      // остаются в руках до истукана; видно и на обходе, и по дороге к истукану (дело 'idol')
+      const game = E.HUNT_TOTEM && S.spirit, p = f.p, v = f.v, tt = p.task ? p.task.type : '';
+      const carryNow = !HANDS_WALK_ONLY || (S.phase === 'day' && v.state === 'walk' && !!p.task && (tt === 'hunt' || tt === 'watch' || tt === 'deposit' || tt === 'loot' || (game && (tt === 'idol' || tt === 'patrol'))) && !v.brave);
+      const n = carryNow && p.kind === 'peasant' && p.role === 'guard' && v.alive && v.root.visible ? Math.min(2, (game ? p.game : p.bag) || 0) : 0;
       let h = hands.get(p.id); if (!n && !h) continue;
       if (!h) { h = [0, 1].map(() => { const m = new THREE.Mesh(hareGeo, matVC); m.castShadow = false; m.visible = false; m.scale.setScalar(0.5); world.add(m); return m; }); hands.set(p.id, h); }   // житель ростом около 0.5 - заяц в руке вдвое меньше зайца на лугу
       if (n) { const bone = v.rig && v.rig.bones && v.rig.bones.RightHand; if (bone) { bone.updateWorldMatrix(true, false); _hw.setFromMatrixPosition(bone.matrixWorld); } else _hw.set(v.x, v.root.position.y + 0.3, v.z); }
       h.forEach((m, i) => { m.visible = i < n; if (!m.visible) return; const s = i ? 0.022 : -0.022; m.position.set(_hw.x + Math.cos(v.ry) * s, _hw.y - 0.065, _hw.z - Math.sin(v.ry) * s); m.rotation.set(Math.PI / 2, v.ry + i * 0.5, 0, 'YXZ'); });
     }
     for (const [id, h] of hands) if (!folk.has(id)) { h.forEach((m) => world.remove(m)); hands.delete(id); }
+  }
+  // 28.11 охота-истукан: сданная дичь лежит у подножия истукана (до 4 зайцев, каждый - OFFER_S секунд, потом тает) - видно, что
+  // охотник принёс добычу. Очки - отдельно, стопкой над истуканом (spirit.js)
+  const offers = [], OFFER_MAX = 4, OFFER_S = 40;
+  function offerGame(ev) {
+    const s = life.praySpot; if (!s) return;
+    for (let i = 0; i < Math.min(2, ev.n || 1); i++) {
+      if (offers.length >= OFFER_MAX) { const o = offers.shift(); world.remove(o.m); }
+      const k = (S.ids + i * 7 + offers.length * 3) % 12, a = Math.atan2(-s.z, -s.x) + (k / 12 - 0.5) * 1.6, r = 0.42 + (k % 3) * 0.06;   // к костру, веером
+      const m = new THREE.Mesh(hareGeo, matVC); m.scale.setScalar(0.62); const x = s.x + Math.cos(a) * r, z = s.z + Math.sin(a) * r;
+      m.position.set(x, height(x, z) + 0.01, z); m.rotation.set(0, a + 1.2 * (i ? 1 : -1), Math.PI / 2 - 0.2); world.add(m); offers.push({ m, t: 0 });
+    }
+    audio.at('plop', s.x, s.z, 0.7);
+  }
+  function offerStep(dt) {
+    for (let i = offers.length - 1; i >= 0; i--) { const o = offers[i]; o.t += dt; if (o.t > OFFER_S) { const k = Math.max(0, 1 - (o.t - OFFER_S) / 2); o.m.scale.setScalar(0.62 * k + 0.001); if (k <= 0) { world.remove(o.m); offers.splice(i, 1); } } }
   }
   function haulStart(f, loot) {
     const c = noShadow(wheelbarrow({ seed: f.p.id })), m = cargo(loot.cargo); m.position.set(0, c.userData.cargoAt.y + 0.02, c.userData.cargoAt.z); m.scale.setScalar(0.7); c.add(m); world.add(c);
@@ -1155,7 +1179,7 @@ export function createEcon(ctx) {
       return out;
     },
     // заяц в руке (п.5 раунда 4): у кого сейчас виден, с какой сумкой, дело и ходьба
-    hands: () => [...hands].filter(([, h]) => h.some((m) => m.visible)).map(([id]) => { const f = folk.get(id); return { id, bag: f && f.p.bag, task: f && f.p.task && f.p.task.type, state: f && f.v.state }; }),
+    hands: () => [...hands].filter(([, h]) => h.some((m) => m.visible)).map(([id]) => { const f = folk.get(id); return { id, bag: f && f.p.bag, game: f && f.p.game, task: f && f.p.task && f.p.task.type, state: f && f.v.state }; }), offers: () => offers.length,   /* 28.11 охота-истукан: дичь в руках и у истукана */
     // препятствия-прямоугольники готовых зданий (п.2 раунда 4)
     boxes: () => [...views.values()].flatMap((vw) => (vw.obs || []).filter((o) => o.box).map((o) => ({ b: vw.b && vw.b.type, ...o.box }))),
     // сколько видимых сеток (и сколько из них отбрасывают тень) у вещей экономики: для замера вызовов отрисовки

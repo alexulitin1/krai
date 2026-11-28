@@ -33,19 +33,19 @@ async function village() {
   await adv(3);
 }
 const plate = () => ev(`(()=>{const e=document.querySelector('.hud.folk');if(!e)return null;const n=[...e.querySelectorAll('b')].map(b=>+b.textContent);return {n,hidden:e.hidden,op:+getComputedStyle(e).opacity};})()`);
-const truth = () => ev(`(()=>{const S=__dbg.econ.S;const pe=S.people.filter(p=>p.kind==='peasant');return [pe.length,pe.filter(p=>!p.role&&!(p.task&&p.task.type==='fetch')).length,S.people.filter(p=>p.kind==='tramp'&&p.task&&p.task.type==='camp'&&S.lands[S.camps[p.camp]&&S.camps[p.camp].key]).length,pe.filter(p=>p.role==='guard'&&p.tool).length];})()`);
+const truth = () => ev(`(()=>{const S=__dbg.econ.S;const pe=S.people.filter(p=>p.kind==='peasant');return [pe.length,pe.filter(p=>!p.role&&!(p.task&&p.task.type==='fetch')).length,S.people.filter(p=>p.kind==='tramp'&&p.task&&p.task.type==='camp'&&S.lands[S.camps[p.camp]&&S.camps[p.camp].key]).length,pe.filter(p=>p.role==='guard'&&p.tool).length].slice(0,2);})()`);   // 28.11 Лёша (folk-hud.js): в плашке только жители и безработные
 
 async function folk() {
   await open(); await ev('__dbg.advance(0.6)');
   let p = await plate(); ok(p && p.hidden, 'до рождения духа плашки нет');
   await ev('__dbg.spirit.birth()'); await adv(0.6);
   p = await plate(); ok(p && !p.hidden, 'после рождения плашка видна: ' + JSON.stringify(p && p.n));
-  ok(JSON.stringify(p.n) === JSON.stringify(await truth()), 'старт: числа как в econ (жители, свободны, бродяги, воины) ' + JSON.stringify(p.n));
+  ok(JSON.stringify(p.n) === JSON.stringify(await truth()), 'старт: числа как в econ (жители, безработные) ' + JSON.stringify(p.n));
   await village(); await adv(0.6); p = await plate(); const t1 = await truth();
-  ok(JSON.stringify(p.n) === JSON.stringify(t1) && p.n[0] === 3 && p.n[2] === 0, 'наняли троих, один - пильщик: ' + JSON.stringify(p.n));
+  ok(JSON.stringify(p.n) === JSON.stringify(t1) && p.n[0] === 3, 'наняли троих, один - пильщик: ' + JSON.stringify(p.n));
   // два лука: сторожа с оружием - воины, свободных меньше
   await ev(`(()=>{const S=__dbg.econ.S;S.people.filter(q=>q.kind==='peasant'&&!q.role).slice(0,2).forEach(q=>{q.role='guard';q.tool='bow';q.task=null;});})()`);
-  await adv(0.6); p = await plate(); ok(p.n[3] === 2 && p.n[1] === 0 && JSON.stringify(p.n) === JSON.stringify(await truth()), 'два лучника - воины 2, свободных 0: ' + JSON.stringify(p.n));
+  await adv(0.6); p = await plate(); ok(p.n[1] === 0 && JSON.stringify(p.n) === JSON.stringify(await truth()), 'два лучника - свободных 0: ' + JSON.stringify(p.n));
   // обновление не каждый кадр: за 0.2 с после смены число старое, через 0.5 с - новое
   await ev('__dbg.folk.update(1)'); await ev(`(()=>{const S=__dbg.econ.S;const q=S.people.find(q=>q.role==='guard');q.role=null;q.tool=null;})()`);
   await adv(0.2); const a = (await plate()).n[1]; await adv(0.5); const b = (await plate()).n[1];

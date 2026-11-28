@@ -135,7 +135,8 @@ export const RULES = {
     // Зайцев на острове - не меньше max и по perBow на каждого лучника сверху start; отрастают не реже regrow и так, чтобы на
     // лучника за день (dayS) выходило perDay новых (взял пока: 3 - цель "лучник днём стабильно приносит 2-4 зайца").
     // spread = false - как было (луг и разброс в его радиусе, max и regrow без лучников)
-    spread: true, apart: 2.6, perBow: 1, perDay: 2, nearBow: [3.5, 9] },   // 27.11 Лёша "экономика щедрая": perDay 3 -> 2, perBow 2 -> 1 (иначе max и regrow выше не действуют)
+    spread: true, apart: 2.6, perBow: 1, perDay: 2, nearBow: [3.5, 9],   // 27.11 Лёша "экономика щедрая": perDay 3 -> 2, perBow 2 -> 1 (иначе max и regrow выше не действуют)
+    trip: 2 },   // 28.11 охота-истукан: после стольких уловов за выход охотник несёт дичь в деревню (HUNT_TOTEM; Лёша: "после 2х уловов")
   // тест руками 5, Ж1: лучник днём ходит сам по себе вокруг частокола снаружи, в near..far от стены вглубь острова
   // (не впритык), на точке стоит stand с и смотрит по сторонам, следующая точка - в step радиан по кругу (у каждого своё
   // направление). Заяц ближе see - идёт на дальность выстрела shoot и стреляет (aim, как было). Свободных точек нет
@@ -381,6 +382,20 @@ function leaveJob(S, p) {
 const fireOn = (S) => !!S.lands.village;
 const idleAt = (S) => (fireOn(S) ? S.fire : S.tent);   // до подъёма долины костра нет: ждут у палатки
 const prayAt = (S) => (fireOn(S) ? S.totem : S.totem0);
+// 28.11 охота-истукан (Лёша 28.11 09:32): "охотники после 2х уловов бегут с дичью в руках в деревню. Если у них есть очки, то они
+// их оставляют истукану (где их можно собрать). Это не исключает правила, что очки можно собрать лично. И все очки, что будут
+// приноситься в лагерь, пускай собираются над истуканом". С духом (S.spirit):
+// - охотник считает уловы за выход (p.game - зайцы в руках, отдельно от очков в сумке p.bag: дух может забрать очки лично, а
+//   зайцы остаются в руках). Набрал hares.trip - бежит (дело 'idol') к истукану деревни: большой тотем у костра (LAY.totem,
+//   S.totem), пока долина не поднята - малый у палатки (totem0), как молитва (prayAt). У истукана очки сумки - дань в стопку
+//   над истуканом (событие 'tribute', источник 'fire' в spirit.js, который с этим флагом стоит у истукана), дичь сдана
+//   (событие 'gameIn'; пользы, кроме очков, у дичи нет - как было), и снова на обход в свою полосу (hunterPlan);
+// - всё, что носят "в лагерь" (дети - упавшее и ягоды, туша оленя), несут к истукану, а не к костру (campDrop).
+// Ночью и по колоколу - как было: к посту, дичь и сумка остаются при охотнике. Без духа - как было (сумку несут к костру).
+// HUNT_TOTEM = false - как было
+export const HUNT_TOTEM = true;
+export const campDrop = (S) => (HUNT_TOTEM && S.spirit ? prayAt(S) : S.fire);
+const tripOf = (R) => R.hares.trip || R.hares.bag;
 // куда бежать по колоколу: работники и крестьяне - к костру; сторож - на свой пост (defense-rules.js: ворота, башня, костёр),
 // поста нет - к ближайшим воротам; декор - в дом
 function shelter(S, p, R) {
@@ -453,6 +468,8 @@ function spearPlan(S, p, R) { watchGate(S, p, R); }
 export const BAG_KEEP = true;
 // сторож днём охотится (правило 22е): ближайший свободный заяц; полна сумка или зайцев нет - несёт веру к костру
 function hunterPlan(S, p, R) {
+  // 28.11 охота-истукан: два улова за выход - с дичью в руках бегом (дело с ролью днём - roleRun) к истукану деревни
+  if (HUNT_TOTEM && S.spirit && (p.game || 0) >= tripOf(R)) { go(S, p, 'idol', campDrop(S), R.speed); return; }
   // поправка 3.6: засидка на лугу - первый свободный лучник идёт за оленем (один охотник на оленей за раз), туша - на плечах
   // (с BAG_KEEP сумка почти никогда не пустая - за оленем идёт и с верой в сумке)
   if ((BAG_KEEP && S.spirit ? p.bag < R.hares.bag : p.bag === 0) && deerHunter(S, p)) { const fd = S.deer.filter((d) => !d.by); let d = fd[0]; for (const q of fd) if (dist(q, p) < dist(d, p)) d = q; d.by = p.id; go(S, p, 'hunt', d, R.speed, { hare: d, aim: -1, deer: true }); return; }
@@ -575,11 +592,18 @@ export function arrive(S, id, R = RULES) {
   else if (t === 'deposit') { if (p.bag > 0) gain(S, p.bag, { x: p.x, z: p.z, from: 'hunt' }); p.bag = 0; p.task = null; plan(S, p, R); }
   else if (t === 'hunt') p.task.aim = 0;
   else if (t === 'gather') pickUp(S, p, R);
-  else if (t === 'loot') { const d = p.task.drop, k = S.drops.indexOf(d); if (k >= 0) { S.drops.splice(k, 1); p.bag += d.n; S.events.push({ type: 'lootPick', d: d.id, p: p.id }); } p.task = null; plan(S, p, R); }
+  else if (t === 'loot') { const d = p.task.drop, k = S.drops.indexOf(d); if (k >= 0) { S.drops.splice(k, 1); p.bag += d.n; if (HUNT_TOTEM && S.spirit) p.game = (p.game || 0) + 1; /* 28.11 охота-истукан: заяц в руках */ S.events.push({ type: 'lootPick', d: d.id, p: p.id }); } p.task = null; plan(S, p, R); }
+  else if (t === 'idol') idolIn(S, p, R);   // 28.11 охота-истукан: у истукана
   else if (t === 'bring') bringIn(S, p, R);
   else if (t === 'haul') bringIn(S, p, R, 'deer');   // туша у костра
   else if (t === 'berry') pickBerry(S, p, R);
   else if (t === 'flee') { /* стоит, пока чудики рядом; econ.js вернёт к костру */ }
+}
+// 28.11 охота-истукан: охотник у истукана - очки сумки (если дух не забрал их раньше лично) в стопку над истуканом, дичь сдана
+function idolIn(S, p, R) {
+  if (p.bag > 0) { gain(S, p.bag, { x: p.x, z: p.z, from: 'hunt', idol: true }); p.bag = 0; }
+  if (p.game > 0) S.events.push({ type: 'gameIn', p: p.id, n: p.game, x: p.x, z: p.z });
+  p.game = 0; p.task = null; plan(S, p, R);
 }
 // тачка у костра: груз становится верой (+всплывающая цифра в картинке)
 function deliver(S, p, R) {
@@ -634,7 +658,8 @@ export function dawn(S, R = RULES) {
 }
 
 // Приход веры от жителей (охотник сдаёт сумку, дети и сторож несут найденное к костру). Направление "Дух" (S.spirit):
-// не в кошелёк, а дань у костра - событие 'tribute' (spirit.js кладёт её в источник "костёр", дух забирает подходом)
+// не в кошелёк, а дань у костра - событие 'tribute' (spirit.js кладёт её в источник "костёр", дух забирает подходом).
+// 28.11 охота-истукан (HUNT_TOTEM): источник "костёр" (at: 'fire' - имя прежнее) стоит у истукана - стопка над истуканом
 function gain(S, n, ev) {
   if (S.spirit) { S.events.push({ ...ev, type: 'tribute', at: 'fire', n }); return; }
   S.wallet.n += n; S.events.push({ ...ev, type: 'faith', n });
@@ -859,7 +884,7 @@ function huntStep(S, dt, R) {
     p.task.aim += dt; if (p.task.aim < (p.task.deer ? R.deer.aim : R.hares.aim)) continue;
     const h = p.task.hare;
     if (p.task.deer) {   // олень: туша на плечи и к костру шагом 0.36 (поправка 3.6)
-      const i = S.deer.indexOf(h); if (i >= 0) { S.deer.splice(i, 1); p.carry = { kind: 'cargo', cargo: 'deer' }; S.events.push({ type: 'hare', deer: true, x: h.x, z: h.z, p: p.id }); S.events.push({ type: 'gathered', p: p.id, loot: p.carry }); go(S, p, 'haul', S.fire, R.deer.carry, { fixed: true }); }
+      const i = S.deer.indexOf(h); if (i >= 0) { S.deer.splice(i, 1); p.carry = { kind: 'cargo', cargo: 'deer' }; S.events.push({ type: 'hare', deer: true, x: h.x, z: h.z, p: p.id }); S.events.push({ type: 'gathered', p: p.id, loot: p.carry }); go(S, p, 'haul', campDrop(S), R.deer.carry, { fixed: true }); }   // 28.11 охота-истукан: туша - к истукану (campDrop)
       else { p.task = null; plan(S, p, R); }
       continue;
     }
@@ -1040,7 +1065,7 @@ export function nightHit(S, t, R = RULES, o = {}) {
 export const SAD_TRAMP = true;   // Ж7 (тест руками 6), см. toTramp
 function toTramp(S, p, R) {
   leaveJob(S, p); dropCarry(S, p); freeWork(S, p);
-  p.kind = 'tramp'; p.role = null; p.tool = null; p.work = null; p.home = null; p.hits = 0; p.newHire = false; p.waitDawn = null;
+  p.kind = 'tramp'; p.role = null; p.tool = null; p.work = null; p.home = null; p.hits = 0; p.newHire = false; p.waitDawn = null; p.game = 0;   // 28.11 охота-истукан: дичь бродяге не нужна
   // тест руками 6, Ж7 (с Б2): выбитый бредёт к ближайшему открытому лагерю (стартовый у палатки - тоже лагерь) шагом
   // R.sadSpeed, грустной походкой (econ.js: sad_walk, иногда встаёт). Ближайший лагерь со свободным местом; мест нигде нет -
   // к ближайшему открытому лагерю сверх мест (slot -1, стоит рядом, его можно нанять) и с острова не уходит (взял пока).
@@ -1110,7 +1135,7 @@ function berryStep(S, dt, R) {
 function pickBerry(S, p, R) {
   const B = S.berry; if (!B || B.ripe <= 0) { p.task = null; plan(S, p, R); return; }
   B.ripe--; p.carry = { kind: 'cargo', cargo: 'berries' }; S.events.push({ type: 'gathered', p: p.id, loot: p.carry }, { type: 'berries', n: B.ripe });
-  go(S, p, 'bring', S.fire, R.runSpeed);
+  go(S, p, 'bring', campDrop(S), R.runSpeed);   // 28.11 охота-истукан: к истукану (campDrop), без духа - к костру
 }
 // засидка построена: на лугу появляются олени (поправка 3.6)
 function standUp(S, b, R) { S.deerOn = true; S.deerMeadow = (S.plots[b.plot] && S.plots[b.plot].meadow) || { x: b.x, z: b.z, r: 1.2 }; for (let i = S.deer.length; i < R.deer.start; i++) spawnDeer(S); }
@@ -1131,7 +1156,7 @@ function pickUp(S, p, R) {
   const g = p.task.g, i = S.ground ? S.ground.indexOf(g) : -1;
   if (i < 0) { p.task = null; plan(S, p, R); return; }
   S.ground.splice(i, 1); p.carry = g.loot; S.events.push({ type: 'gathered', p: p.id, gid: g.id, loot: g.loot });
-  go(S, p, 'bring', S.fire, R.runSpeed);
+  go(S, p, 'bring', campDrop(S), R.runSpeed);   // 28.11 охота-истукан: к истукану (campDrop), без духа - к костру
 }
 function bringIn(S, p, R, from = 'kids') {
   if (p.carry) { const n = groundValue(p.carry, R); gain(S, n, { x: p.x, z: p.z, from, loot: p.carry }); p.carry = null; }

@@ -190,6 +190,53 @@ test('28.11 Лёша: сумка охотника - максимум 2 очка;
   assert.notEqual(g.task.type, 'deposit', 'с 1 очком - не к костру, обход или охота: ' + g.task.type);
   g.bag = 2; g.task = null; run(S, DT); assert.equal(g.task.type, 'deposit', 'с 2 - к костру');
 });
+// 28.11 охота-истукан (Лёша 28.11 09:32, econ-rules.js HUNT_TOTEM)
+const huntS = () => { const S = fresh(); S.spirit = true; const sm = staffed(S, 0, 'smithy'); S.wallet.n = 20; const cp = peasants(S).find((p) => p.role === 'carpenter'); cp.role = null; cp.task = null;
+  E.buyTool(S, sm.id, 'bow'); run(S, 30, 2); const g = S.people.find((p) => p.tool === 'bow'); assert.ok(g, 'лучник'); return { S, g }; };
+const toIdol = (S, g, max = 60) => { let t = 0; while (g.task && g.task.type === 'idol' && t < max) { run(S, DT, 40 + t); t += DT; } return t; };
+test('28.11 охота-истукан: после 2 уловов за выход охотник бегом несёт дичь к истукану, оставляет очки в стопке над ним и снова охотится', () => {
+  assert.equal(E.HUNT_TOTEM, true); assert.equal(RULES.hares.trip, 2);
+  const { S, g } = huntS(); S.hares.length = 0; S.hareT = -1e9;
+  g.x = 9; g.z = 3; g.game = 1; g.bag = 1; S.drops.push({ id: S.ids++, x: 9.4, z: 3, by: 0, n: 1 }); g.task = null; run(S, DT, 40);
+  assert.equal(g.task.type, 'loot', 'сначала подбирает второго зайца'); run(S, 3, 40.1);
+  assert.equal(g.game, 2, 'два зайца в руках'); assert.equal(g.bag, 2); assert.equal(g.task.type, 'idol', 'к истукану: ' + g.task.type);
+  assert.deepEqual([g.goal.x, g.goal.z], [S.totem.x, S.totem.z], 'истукан деревни - большой тотем (S.totem)'); assert.equal(g.goal.speed, RULES.roleRun, 'бегом');
+  S.events.length = 0; toIdol(S, g);
+  const tr = S.events.find((e) => e.type === 'tribute'); assert.ok(tr && tr.n === 2 && tr.at === 'fire' && tr.idol, 'очки - дань в стопку (источник "fire" у истукана): ' + JSON.stringify(tr));
+  assert.ok(S.events.some((e) => e.type === 'gameIn' && e.n === 2), 'дичь сдана'); assert.equal(g.bag, 0); assert.equal(g.game, 0);
+  assert.ok(['patrol', 'hunt', 'watch'].includes(g.task.type), 'снова охота: ' + g.task.type);
+});
+test('28.11 охота-истукан: дух забрал очки у охотника лично - дичь в руках остаётся, охотник всё равно несёт её к истукану (очков не оставляет); 1 улов - охотится дальше', () => {
+  const { S, g } = huntS(); S.hares.length = 0; S.hareT = -1e9;
+  g.x = 9; g.z = 3; g.game = 1; g.bag = 1; g.task = null; run(S, DT, 40); assert.notEqual(g.task.type, 'idol', 'с одним уловом - не к истукану: ' + g.task.type);
+  g.bag = 0;   // дух подошёл и забрал (spirit.js источник 'h')
+  S.drops.push({ id: S.ids++, x: g.x + 0.4, z: g.z, by: 0, n: 1 }); g.task = null; run(S, 3, 41);
+  assert.equal(g.game, 2); assert.equal(g.bag, 1, 'в сумке - очко второго зайца'); assert.equal(g.task.type, 'idol');
+  g.bag = 0; S.events.length = 0; toIdol(S, g);
+  assert.ok(!S.events.some((e) => e.type === 'tribute'), 'очков нет - нечего оставлять'); assert.ok(S.events.some((e) => e.type === 'gameIn'), 'дичь сдана'); assert.equal(g.game, 0);
+});
+test('28.11 охота-истукан: по колоколу охотник с дичью - на пост (дичь и очки при нём), утром - к истукану; без духа - к костру, как было', () => {
+  const { S, g } = huntS(); S.gates = [{ x: 0, z: -4.4 }];
+  g.game = 2; g.bag = 2; g.task = null; run(S, DT, 100); assert.equal(g.task.type, 'idol');
+  run(S, 1, RULES.dayS + 0.5); assert.ok(['post', 'gate'].includes(g.task.type), 'по колоколу - к посту: ' + g.task.type); assert.equal(g.game, 2); assert.equal(g.bag, 2);
+  run(S, 1, 0.5); assert.equal(g.task.type, 'idol', 'утром - к истукану');
+  const S2 = fresh(); const sm = staffed(S2, 0, 'smithy'); E.buyTool(S2, sm.id); run(S2, 30, 2);
+  const h = S2.people.find((p) => p.role === 'guard'); h.bag = 2; h.game = 2; h.task = null; run(S2, DT); assert.equal(h.task.type, 'deposit', 'без духа - к костру');
+  assert.deepEqual(E.campDrop(S2), S2.fire); S2.spirit = true; assert.deepEqual(E.campDrop(S2), S2.totem);
+});
+test('28.11 охота-истукан: всё, что носят в лагерь (дети - упавшее и ягоды, туша оленя), - к истукану, дань - в стопку над ним', () => {
+  const S = fresh(); S.spirit = true; for (const k of [0, 1]) { S.wallet.n += 4; E.order(S, k, 'house'); E.finishNow(S, S.buildings.at(-1).id); } run(S, 0.2);
+  S.ground = [{ id: 'g1', loot: { kind: 'cargo', cargo: 'debris' }, x: 3, z: 3 }];
+  run(S, 0.2); const kid = S.people.find((p) => p.task && p.task.type === 'gather'); assert.ok(kid, 'ребёнок пошёл за упавшим');
+  let t = 0; while (kid.task.type === 'gather' && t < 30) { run(S, DT); t += DT; }
+  assert.equal(kid.task.type, 'bring'); assert.deepEqual([kid.goal.x, kid.goal.z], [S.totem.x, S.totem.z], 'несёт к истукану');
+  S.events.length = 0; t = 0; while (kid.task.type === 'bring' && t < 30) { run(S, DT); t += DT; }
+  assert.ok(S.events.some((e) => e.type === 'tribute' && e.at === 'fire' && e.n === 1), 'дань в стопку');
+  // туша оленя: к истукану
+  const g = peasants(S)[0]; g.role = 'guard'; g.tool = 'bow'; S.deerOn = true; S.deer = [{ id: S.ids++, x: g.x + 0.3, z: g.z, by: g.id }];
+  g.task = { type: 'hunt', hare: S.deer[0], aim: RULES.deer.aim, deer: true }; g.arrived = true; run(S, DT);
+  assert.equal(g.task.type, 'haul'); assert.deepEqual([g.goal.x, g.goal.z], [S.totem.x, S.totem.z], 'туша - к истукану');
+});
 test('тест руками 5, Ж1: лучники днём обходят частокол поодиночке в 3-8 от стены, стоят и смотрят; заяц ближе 4.5 - стреляют с 3; под вечер - к воротам', () => {
   const S = fresh(); S.hares.length = 0; S.haresOn = true; const sm = staffed(S, 0, 'smithy'); S.wallet.n = 20;
   const cp = peasants(S).find((p) => p.role === 'carpenter'); cp.role = null; cp.task = null;

@@ -48,7 +48,7 @@ const ALL = SHOWCASE || /[?&]all/.test(location.search);
 // чтобы обновление страницы не стирало прогресс снова. Облако Telegram не трогаем: его стирает кнопка "Начать заново"
 const NEW = /[?&]new\b/.test(location.search);
 // тест руками 5, П3: "Начать заново" (меню и экран проигрыша) стирает то же, что ?new, - и пройденные шаги онбординга
-const FRESH_KEYS = ['island_save_v2', 'island-siege-v1', 'island-defense-v1', 'island-hint-raid', 'island-onb-v1', 'island-hint-tribute'];   // 27.11 UI: подсказка дани (spirit.js TRIBUTE_HINT) - заново с новой партией
+const FRESH_KEYS = ['island_save_v2', 'island-siege-v1', 'island-defense-v1', 'island-hint-raid', 'island-onb-v1', 'island-hint-tribute', 'island-hint-full'];   // 28.11 охота-истукан: тост 'склад полон' (spirit.js FULL_HINT) - заново с новой партией; 27.11 UI: подсказка дани (spirit.js TRIBUTE_HINT) - заново с новой партией
 const wipeFresh = () => { try { for (const k of FRESH_KEYS) localStorage.removeItem(k); } catch (err) { /* нет памяти */ } };
 if (NEW) { try { wipeFresh(); history.replaceState(null, '', location.pathname + location.search.replace(/([?&])new\b(=[^&]*)?&?/, '$1').replace(/[?&]$/, '') + location.hash); } catch (err) { /* нет памяти */ } }
 // ?dev - ручные переключатели для проверок: кнопка "Вечер" и клавиша E

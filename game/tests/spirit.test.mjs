@@ -226,6 +226,24 @@ test('бумеранг: face - ближний в дальности (дух см
   P.boomStep(sp, DT, ws, null); assert.equal(sp.boom.face, 2); assert.equal(sp.boom.calm, 0);
   ws.length = 0; boomRun(sp, ws, 4, null); assert.equal(sp.boom.face, 0); assert.ok(sp.boom.calm >= SPIRIT.boom.calmS);
 });
+test('28.11 охота-истукан, FULL_HINT: "полно - пора собрать" - дань у предела или лесопилка встала; куча у истукана - предел store.fire', () => {
+  const s = P.makeSource('b1', 0, 0, 12); assert.equal(P.brim(s), false, 'пусто - не полно');
+  assert.equal(P.addTribute(s, 9), 0); assert.equal(P.brim(s), false); assert.equal(P.addTribute(s, 6), 3, 'сверх предела - на землю'); assert.equal(P.brim(s), true, 'у предела');
+  s.n = 11; assert.equal(P.brim(s), false, 'забрал очко - уже не полно');
+  // лесопилка с духом: встаёт на spiritStop грузах (2 вязанки = 6 очков) - полно, хотя до SPIRIT.store.sawmill (12) далеко
+  const S = E.createState({ plots: PLOTS, lands: { village: true } }); S.spirit = true; S.wallet.n = 10; E.order(S, 1, 'sawmill'); const b = S.buildings.find((q) => q.type === 'sawmill'); E.finishNow(S, b.id);
+  const stop = E.RULES.spiritStop.sawmill, w = P.makeSource('b' + b.id, 0, 0, SPIRIT.store.sawmill); w.n = 6; b.store = Math.ceil(w.n / 3);
+  assert.equal(P.brim(w, stop, b.store), true, 'лесопилка встала - полно'); w.n = 3; b.store = 1; assert.equal(P.brim(w, stop, b.store), false);
+  assert.equal(SPIRIT.store.fire, 10, 'стопка у истукана - до 10 очков'); const f = P.makeSource('fire', 0, 0, SPIRIT.store.fire); P.addTribute(f, 10); assert.equal(P.brim(f), true);
+});
+test('28.11 охота-истукан: с духом охотник у истукана - дань "fire" (стопка над истуканом), не в кошелёк', () => {
+  assert.equal(E.HUNT_TOTEM, true);
+  const S = E.createState({ plots: PLOTS, lands: { village: true }, totem: { x: -1, z: 2.4 } }); S.spirit = true;
+  const p = S.people[0]; p.role = 'guard'; p.tool = 'bow'; p.bag = 2; p.game = 2; p.task = null;
+  E.step(S, 0.1, { dayT: 30, phase: 'day' }); assert.equal(p.task.type, 'idol'); assert.deepEqual([p.goal.x, p.goal.z], [-1, 2.4]);
+  const n0 = S.wallet.n; S.events.length = 0; E.arrive(S, p.id);
+  assert.equal(S.wallet.n, n0, 'не в кошелёк - в стопку'); const ev = S.events.find((e) => e.type === 'tribute'); assert.ok(ev && ev.n === 2 && ev.at === 'fire');
+});
 
 console.log(`\n${passed} прошло, ${failed} упало`);
 if (failed) process.exit(1);

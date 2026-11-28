@@ -75,10 +75,11 @@ export function createOnboard(ctx, { spirit, econ, regions, camera, siege }) {
     wall: (n) => 'Построй стену: ' + hold + ' (' + n + '/' + WALLS_FIRST + ')',
     wallNear: (n) => 'Стена: ' + hold + ' (' + n + '/' + WALLS_FIRST + ')',
     wallCoin: 'Очки кончились: забери очко у охотника',
+    wallCoinIdol: 'Очки кончились: забери очко у истукана',   // 28.11 охота-истукан: охотник оставил очки у истукана (econ-rules.js HUNT_TOTEM)
     wallWait: 'Охотник скоро принесёт очко - подожди',
     wall4: 'Дострой четвёртый кусок стены: ' + hold,
     pond: 'Подними Водопой: озеро и бродяги, ' + hold,
-    pondCoin: 'Водопой: озеро и бродяги - нужно очко у охотника',
+    pondCoin: E.HUNT_TOTEM ? 'Водопой: озеро и бродяги - нужно очко (у охотника или истукана)' : 'Водопой: озеро и бродяги - нужно очко у охотника',   // 28.11 охота-истукан
     tribute: 'Дань готова - подойди, заберёшь',   // 27.11 UI: шаг "дань" (spirit.js TRIBUTE_HINT)
   };
   let done = {}; try { done = JSON.parse(localStorage.getItem(ONB_KEY) || '{}') || {}; } catch (err) { done = {}; }
@@ -117,7 +118,10 @@ export function createOnboard(ctx, { spirit, econ, regions, camera, siege }) {
   // ближний к духу участок, который можно строить впервые (или заново): круг на воротах участка, как кружки оплаты духа
   const wallAt = () => { if (!SGS) return null; const l = SGS.plots.filter((q) => (q.state === 'none' || q.state === 'broken') && siege.canBuild(q.i)).map((q) => LAY.ring1.gates[q.i]).filter(Boolean); const g = nearest(l); return g && { x: g.x, z: g.z, r: 1.0 }; };
   // очко охотника: ближняя сумка (источник 'h' + id) с очками, иначе дань у склада; нет ни того ни другого - охотник ещё на охоте
-  const coinAt = () => { const h = nearest((sd.sources ? sd.sources() : []).filter((q) => q.key[0] === 'h' && q.n > 0)); if (h) return { x: h.x, z: h.z, r: 0.6 }; const t = tribAt(); if (t) return { x: t.x, z: t.z, r: 0.7 };
+  // 28.11 охота-истукан (econ-rules.js HUNT_TOTEM): после сумки - стопка над истуканом (источник 'fire' стоит у истукана)
+  const coinAt = () => { const h = nearest((sd.sources ? sd.sources() : []).filter((q) => q.key[0] === 'h' && q.n > 0)); if (h) return { x: h.x, z: h.z, r: 0.6 };
+    const ip = E.HUNT_TOTEM ? (sd.sources ? sd.sources() : []).find((q) => q.key === 'fire' && q.n > 0) : null; if (ip) return { x: ip.x, z: ip.z, r: 0.8, idol: true };
+    const t = tribAt(); if (t) return { x: t.x, z: t.z, r: 0.7 };
     const a = archer(); if (a) { const f = fig(a); return { x: f.x, z: f.z, r: 0, noRing: true, y: 1.9, wait: true }; } return null; };
   const near = (at, d = 2.6) => !!at && Math.hypot(at.x - sd.sp.x, at.z - sd.sp.z) < d;
   // шаги: avail - когда показывать, ok - выполнен, at - куда стрелка, r - круг на земле, text
@@ -153,7 +157,7 @@ export function createOnboard(ctx, { spirit, econ, regions, camera, siege }) {
     ...(WALL_STEPS && siege ? [
       { k: 'walls', prio: true, ok: () => wallsN() >= WALLS_FIRST, avail: () => has('house', 'done') && !!done.houseInfo && ES.phase === 'day' && !!wallAt(), at: () => wallAt(), text: (at) => (near(at) ? T.wallNear(wallsN()) : T.wall(wallsN())) },
       { k: 'wallcoin', prio: true, ok: () => wallsN() >= WALLS_FIRST && (purse() >= 1 || wallsN() >= WALLS_FIRST + 1), avail: () => ES.phase === 'day' && wallsN() >= WALLS_FIRST && wallsN() < WALLS_FIRST + 1 && purse() < 1 && !!coinAt(),
-        at: () => coinAt(), text: (at) => (at && at.wait ? T.wallWait : T.wallCoin) },
+        at: () => coinAt(), text: (at) => (at && at.wait ? T.wallWait : at && at.idol ? T.wallCoinIdol : T.wallCoin) },
       { k: 'wall4', prio: true, ok: () => wallsN() >= WALLS_FIRST + 1, avail: () => ES.phase === 'day' && wallsN() >= WALLS_FIRST && purse() >= 1 && !!wallAt(), at: () => wallAt(), text: () => T.wall4 },
       { k: 'pond', prio: true, ok: () => regions.byKey.pond.state >= 1, avail: () => ES.phase === 'day' && wallsN() >= WALLS_FIRST + 1, at: () => { const s = sd.shore().pond; return s && { x: s.x, z: s.z, r: 0.75 }; }, text: () => (purse() < 1 ? T.pondCoin : T.pond) },
     ] : []),

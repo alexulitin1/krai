@@ -157,6 +157,9 @@ export function makeSource(key, x, z, max) { return { key, x, z, n: 0, max }; }
 export function addTribute(src, n) {
   const k = Math.max(0, Math.min(n, src.max - src.n)); src.n += k; return n - k;
 }
+// 28.11 охота-истукан (spirit.js FULL_HINT): источник "полон - пора собрать": дань дошла до предела max (дальше падает на землю)
+// или постройка встала (econ-rules.js spiritStop: store - грузов на складе, stop - потолок; 0 - потолка нет)
+export const brim = (src, stop = 0, store = 0) => src.n > 0 && (src.n >= src.max || (stop > 0 && store >= stop));
 // Дух у источников: раз в takeEvery берёт по очку из ближайшего непустого в takeR, пока есть место в кошельке.
 // Возвращает список взятых [{ key, x, z }] (картинка пускает очко лететь к духу)
 export function collect(sp, sources, dt, R = SPIRIT) {
