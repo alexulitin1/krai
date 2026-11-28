@@ -5,7 +5,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const [,, rawF, inF, outF, a0 = '0.6', a1 = '2.0', rel = '1.33'] = process.argv; const from = +a0, to = +a1, FPS = 30;
 const raw = JSON.parse(readFileSync(rawF, 'utf8'));
 const b = readFileSync(inF), jl = b.readUInt32LE(12), j = JSON.parse(b.slice(20, 20 + jl).toString()), binOff = 20 + jl, bl = b.readUInt32LE(binOff), bin = b.slice(binOff + 8, binOff + 8 + bl);
-const UPPER = /^mixamorig(Hips|Spine|Spine1|Spine2|Neck|Head|(Left|Right)(Shoulder|Arm|ForeArm|Hand|HandIndex[123]))$/;
+// LEGS=1 (28.11, Лёша прислал видео: бросок - стойка всем телом): добавляются ноги и высота бёдер (extras.hipsY - доля стоячего роста бёдер, по ключам клипа)
+const LEGS = !!process.env.LEGS, HIPS_STAND = +(process.env.HIPS_STAND || 0.96);
+const UPPER = LEGS ? /^mixamorig(Hips|Spine|Spine1|Spine2|Neck|Head|(Left|Right)(Shoulder|Arm|ForeArm|Hand|HandIndex[123]|UpLeg|Leg|Foot|ToeBase))$/ : /^mixamorig(Hips|Spine|Spine1|Spine2|Neck|Head|(Left|Right)(Shoulder|Arm|ForeArm|Hand|HandIndex[123]))$/;
 j.animations = j.animations.filter((q) => q.name !== 'throw');
 const n = Math.round((to - from) * FPS) + 1, times = new Float32Array(n); for (let i = 0; i < n; i++) times[i] = i / FPS;
 const slerp = (A, B, t) => { let d = A[0] * B[0] + A[1] * B[1] + A[2] * B[2] + A[3] * B[3], s = d < 0 ? -1 : 1; d = Math.abs(d); let ka = 1 - t, kb = t; if (d < 0.9995) { const th = Math.acos(d), sn = Math.sin(th); ka = Math.sin((1 - t) * th) / sn; kb = Math.sin(t * th) / sn; } const o = [0, 1, 2, 3].map((k) => A[k] * ka + B[k] * kb * s), l = Math.hypot(...o); return o.map((x) => x / l); };
@@ -21,7 +23,8 @@ const add = Buffer.concat(chunks), pad = (4 - (bin.length % 4)) % 4, start = bin
 const bin2 = Buffer.concat([bin, Buffer.alloc(pad), add]);
 const bv = j.bufferViews.length; j.bufferViews.push({ buffer: 0, byteOffset: start, byteLength: add.length });
 const accT = j.accessors.length; j.accessors.push({ bufferView: bv, byteOffset: 0, componentType: 5126, count: n, type: 'SCALAR', min: [0], max: [times[n - 1]] });
-const anim = { name: 'throw', channels: [], samplers: [], extras: { src: 'Frisbee Throw.fbx', loop: false, duration: +(times[n - 1]).toFixed(3), cut: [from, to], release: +(+rel - from).toFixed(3), upper: true } };
+const anim = { name: 'throw', channels: [], samplers: [], extras: { src: 'Frisbee Throw.fbx', loop: false, duration: +(times[n - 1]).toFixed(3), cut: [from, to], release: +(+rel - from).toFixed(3), upper: !LEGS, legs: LEGS } };
+if (LEGS) { const hp = raw.tracks.find((q) => q.name === 'mixamorigHips.position'); anim.extras.hipsY = Array.from({ length: n }, (_, i) => { const t = from + i / FPS, T = hp.times; let k = 0; while (k < T.length - 2 && T[k + 1] < t) k++; const f = Math.max(0, Math.min(1, (t - T[k]) / (T[k + 1] - T[k]))); return +((hp.values[k * 3 + 1] * (1 - f) + hp.values[(k + 1) * 3 + 1] * f) / HIPS_STAND).toFixed(3); }); }
 chans.forEach((node, i) => { const acc = j.accessors.length; j.accessors.push({ bufferView: bv, byteOffset: n * 4 + i * n * 16, componentType: 5126, count: n, type: 'VEC4' }); anim.samplers.push({ input: accT, output: acc, interpolation: 'LINEAR' }); anim.channels.push({ sampler: i, target: { node, path: 'rotation' } }); });
 j.animations.push(anim); j.buffers[0].byteLength = bin2.length;
 let js = Buffer.from(JSON.stringify(j)); js = Buffer.concat([js, Buffer.alloc((4 - (js.length % 4)) % 4, 0x20)]);

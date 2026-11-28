@@ -136,16 +136,25 @@ function trackAt(tr, t, out) {
   THREE.Quaternion.slerpFlat(_cq, 0, V, i * 4, V, i * 4 + 4, f); return out.fromArray(_cq);
 }
 const boneOf = (tr) => { const dot = tr.name.lastIndexOf('.'); return tr.name.slice(dot + 1) === 'quaternion' ? tr.name.slice(0, dot).replace('mixamorig', '') : ''; };
-export function clipPose(v, clip, t, a) {
+// lw - вес ног и бёдер 0..1 (28.11: бросок - стойка всем телом, как в видео Лёши; на бегу lw = 0 - ноги за бегом). Клип с ногами
+// (extras.legs) несёт extras.hipsY - высоту бёдер долей роста: на ней таз опускается (позиция бёдер возвращается в undoAdd)
+export function clipPose(v, clip, t, a, lw = 0) {
   if (!clip) return false;
   if (!(a > 0.001)) return true;
-  const hips = clip.tracks.find((tr) => boneOf(tr) === 'Hips');
+  const hips = clip.tracks.find((tr) => boneOf(tr) === 'Hips'), wl = a * lw, LEG = /^(Left|Right)(UpLeg|Leg|Foot|ToeBase)$/;
+  if (hips && wl > 0.001 && v.bones.Hips) { keep(v, v.bones.Hips); v.bones.Hips.quaternion.slerp(trackAt(hips, t, _hq), wl); }   // бёдра клипа: корпус боком, ноги идут от них
   for (const tr of clip.tracks) {
     const name = boneOf(tr); if (!name || name === 'Hips') continue;
+    const isLeg = LEG.test(name); if (isLeg && !(wl > 0.001)) continue;
     const bone = v.bones[name]; if (!bone) continue;
     trackAt(tr, t, _sq);
     if (name === 'Spine' && hips && v.bones.Hips) _sq.premultiply(trackAt(hips, t, _hq)).premultiply(_hq.copy(v.bones.Hips.quaternion).invert());
-    keep(v, bone); bone.quaternion.slerp(_sq, a);
+    keep(v, bone); bone.quaternion.slerp(_sq, isLeg ? wl : a);
+  }
+  const hy = clip.userData && clip.userData.hipsY;
+  if (hy && wl > 0.001 && v.bones.Hips && !v.savedHips) {   // таз вниз: высота клипа доля стоячего роста (в клипе 1 - стоя)
+    const f = Math.max(0, Math.min(hy.length - 1.001, t * 30)), i = Math.floor(f), k = hy[i] + (hy[i + 1] - hy[i]) * (f - i), H = v.bones.Hips;
+    v.savedHips = [H, H.position.y]; H.position.y *= 1 - (1 - Math.min(1, k)) * wl;
   }
   return true;
 }

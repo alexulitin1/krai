@@ -143,7 +143,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
     for (const m of [crown, cape]) { m.castShadow = false; m.receiveShadow = false; m.renderOrder = 7; }
     v.play('idle', 0); chief.clip = 'idle'; v.update(0);
     body.add(v.root); chief.v = v;
-    if (BOOM) { v.pose = (vv) => { if (!clipPose(vv, throwClip(), bPose.tc, bPose.a)) throwPose(vv, bPose.a, bPose.u); }; carry = boomMesh(ghostBoom, 1); carryTo('back'); }   // 28.11 бумеранг: на спине, пока мирно
+    if (BOOM) { v.pose = (vv) => { if (!clipPose(vv, throwClip(), bPose.tc, bPose.a, bPose.leg)) throwPose(vv, bPose.a, bPose.u); }; carry = boomMesh(ghostBoom, 1); carryTo('back'); }   // 28.11 бумеранг: на спине, пока мирно
     shell.visible = false; smoke.visible = false;   // сгусток прячем: видны вождь, ядро-сердце и клочья
     core.position.y = CH.heart; core.scale.setScalar(CH.heartS);
     v.root.traverse((o) => { if (o.isMesh) { const gg = o.geometry; tris += (gg.index ? gg.index.count : gg.attributes.position.count) / 3; } });
@@ -180,7 +180,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
   // - попадание: искры, вспышка и вскрик чудика - как от стрелы (siege.js, событие shot).
   // Выключатель - spirit-rules.js BOOM_ON (?boom=0 - как было). Звука броска нет: синтез звука не трогал
   const BOOM = P.BOOM_ON, BM = SPIRIT.boom;
-  const bPose = { a: 0, u: 0, tc: 0 }; let bRel = -1, backpedal = false, carry = null, carryAt = '', bFlyT = 0;
+  const bPose = { a: 0, u: 0, tc: 0, leg: 0 }; let bRel = -1, backpedal = false, carry = null, carryAt = '', bFlyT = 0;
   // клип броска: lead - сколько секунд клипа до выброса проходит за замах, k - скорость клипа после выброса, after - сколько
   // клипа доигрывает после выброса, out - за сколько рука возвращается к клипу хода
   const THROW = { lead: 0.5, k: 1.2, after: 0.4, out: 0.3, inS: 0.1 };
@@ -238,6 +238,7 @@ export function createSpiritView(ctx, { camera, controls, siege }) {
     const rel = throwRel(); let aT = 0;
     if (b.wind) { const p = Math.min(1, b.wind.t / BM.windS); aT = 1; bPose.u = 0; bPose.tc = rel - THROW.lead * (1 - p); bRel = -1; }
     else if (bRel >= 0) { bRel += dt; bPose.u = Math.min(1, bRel / 0.1); bPose.tc = rel + bRel * THROW.k; const hold = THROW.after / THROW.k; aT = bRel < hold ? 1 : Math.max(0, 1 - (bRel - hold) / THROW.out); if (aT <= 0) bRel = -1; }
+    { const still = Math.hypot(sp.vx, sp.vz) < 0.3 ? 1 : 0; bPose.leg += (still - bPose.leg) * Math.min(1, dt * 8); }   // стоит - стойка всем телом (ноги, таз); идёт или бежит - ноги за шагом
     if (inDeer) { aT = 0; bPose.a = 0; }   // в олене бросок сидя, без стойки (тело духа спрятано)
     bPose.a = aT > bPose.a ? Math.min(aT, bPose.a + dt / THROW.inS) : aT < bPose.a && bRel < 0 ? Math.max(aT, bPose.a - dt / 0.15) : aT;   // входит за inS; сорванный замах опускается за 0.15 с
     // в полёте

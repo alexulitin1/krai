@@ -560,7 +560,7 @@ export class Villager {
   }
   // Важно: микшер пишет в кость, только если значение дорожки изменилось. Поэтому перед mixer.update доворот снимаем,
   // иначе на неподвижной дорожке он копится каждый кадр.
-  undoAdd() { const s = this.saved; if (s) for (let i = s.length - 2; i >= 0; i -= 2) s[i].quaternion.copy(s[i + 1]); this.saved = null; }   // с конца: кость могла запомниться дважды
+  undoAdd() { const hp = this.savedHips; if (hp) { hp[0].position.y = hp[1]; this.savedHips = null; } const s = this.saved; if (s) for (let i = s.length - 2; i >= 0; i -= 2) s[i].quaternion.copy(s[i + 1]); this.saved = null; }   // с конца: кость могла запомниться дважды
   update(dt) {
     this.undoAdd();
     this.mixer.update(dt);
