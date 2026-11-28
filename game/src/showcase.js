@@ -82,7 +82,7 @@ function setup(G) {
     for (let id = 0; id < ES.plots.length; id++) {
       const q = ES.plots[id]; if (q.building !== null) continue;
       let t = typeOf(id); if (!t && q.kind === 'core') t = 'house';
-      if (!t) continue;
+      if (!t || t === 'house') continue;   // 28.11: дома - ниже, по одному (зоны открываются по очереди)
       if (t === 'wreck') { if (!WRECK && !pass) report.skipped.push('корабль на Отмели - оставлен целым'); if (!WRECK) continue; if (!pass) { q.parts = ER.RULES.wreck.parts; ES.boat = true; report.built.push('корабль разобран, у рыбаков лодка'); } continue; }
       // расчистка валунов - работа плотников без здания: валуны убраны сразу (картинка смотрит на q.cleared), потом мельница
       if (t === 'clear') { q.cleared = true; report.built.push('расчищен Ржаной дол'); t = 'mill'; }
@@ -90,6 +90,16 @@ function setup(G) {
       if (typeof r === 'number') report.built.push(t + '@' + q.land); else if (pass) report.skipped.push(t + '@' + q.land + ': ' + r);
     }
   }
+  // 28.11 Лёша: в витрине построены не все дома - зоны домов открываются по одной (siege.js zoneBlocked: следующая - когда
+  // предыдущий дом готов), а заказ ставит дом в стройку. Готовим дома сразу и даём econ.js sync открыть следующую зону
+  const houseOpen = () => ES.plots.filter((q) => (q.kind === 'core' || q.kind === 'house') && q.building === null && ER.plotOpen(ES, q.id) && (typeOf(q.id) || 'house') === 'house');
+  for (let k = 0; k < 40; k++) {
+    for (const b of ES.buildings) if (b.job && b.type === 'house') ER.finishNow(ES, b.id);
+    G.advance(0.6); G.setTime(START, true);
+    const open = houseOpen(); if (!open.length) break;
+    for (const q of open) { rich(); const r = E.build(q.id, 'house'); if (typeof r === 'number') { report.built.push('house@' + q.land); ER.finishNow(ES, r); } }
+  }
+  for (const q of ES.plots) if ((q.kind === 'core' || q.kind === 'house') && q.building === null && (typeOf(q.id) || 'house') === 'house') report.skipped.push('дом не открылся: площадка ' + q.id + '@' + q.land);
   rich(); if (E.upgrade() === 'ok') { const t = ES.buildings.find((b) => b.type === 'tent' && b.job); if (t) { ER.finishNow(ES, t.id); report.built.push('палатка -> дом'); } }
 
   // 6. жители (требование Лёши 13:55): все рабочие места производств заняты, у ворот полный гарнизон сторожей.
